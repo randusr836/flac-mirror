@@ -138,7 +138,7 @@ and mirrors each one to the same relative path on the destination (with
 
 ### Car stereos and `-safe-names`
 
-Some basic players, such as the stock VW Up! radio, can't read tracks
+Some basic players, such as many stock car stereos, can't read tracks
 whose file or folder names contain apostrophes, accented letters or other
 punctuation: the track shows up greyed out and is skipped. `-safe-names`
 rewrites every name on the destination to plain ASCII letters, digits,
