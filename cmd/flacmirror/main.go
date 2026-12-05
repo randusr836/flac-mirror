@@ -48,6 +48,7 @@ func run() error {
 	bitrate := flag.String("bitrate", "320k", "MP3 CBR bitrate")
 	dryRun := flag.Bool("dry-run", false, "show what would change without touching any files")
 	yes := flag.Bool("y", false, "skip the confirmation prompt")
+	safeNames := flag.Bool("safe-names", false, "rewrite file/folder names on the destination to plain ASCII, for players (e.g. basic car stereos) that skip tracks with apostrophes, accents etc. in their names")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <source-dir> <dest-dir>\n\n", os.Args[0])
@@ -79,7 +80,7 @@ func run() error {
 	}
 
 	fmt.Println("Scanning library...")
-	plan, err := library.Build(source, dest)
+	plan, err := library.Build(source, dest, *safeNames)
 	if err != nil {
 		return fmt.Errorf("building plan: %w", err)
 	}
@@ -111,7 +112,7 @@ func run() error {
 	defer cancel()
 
 	events := make(chan engine.Event)
-	opts := engine.Options{Workers: *workers, Bitrate: *bitrate, DestRoot: dest}
+	opts := engine.Options{Workers: *workers, Bitrate: *bitrate, DestRoot: dest, SafeNames: *safeNames}
 
 	go engine.Run(ctx, plan, opts, events)
 

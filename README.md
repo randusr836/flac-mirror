@@ -17,6 +17,11 @@ https://github.com/user-attachments/assets/11cb5058-59fc-4cee-9e90-50a791796a82
 - Transcodes `.flac` → `.mp3` (320kbps CBR) via `ffmpeg`, preserving tags
 - Parallel transcoding across all CPU cores (configurable)
 - Mirrors a `Artist/Album/Track` folder structure
+- Optionally (`-safe-names`) rewrites file and folder names on the
+  destination to plain ASCII (`Don't Stop.flac` → `Dont Stop.mp3`,
+  `Beyoncé` → `Beyonce`) for basic players that may skip
+  such tracks. Tags are left untouched, so the player still shows the
+  original titles
 - Rewrites `.m3u`/`.m3u8` playlists so they point at the new `.mp3` files
 - Copies cover art (`cover`/`folder`/`front`/`albumart`, `.jpg`/`.jpeg`/`.png`)
 - Skips files that are already up to date — only changed/new files are
@@ -107,6 +112,7 @@ deleted from the destination.
 | `-bitrate`  | `320k`         | MP3 CBR bitrate passed to ffmpeg                    |
 | `-dry-run`  | `false`        | Show what would change without touching any files   |
 | `-y`        | `false`        | Skip the confirmation prompt before deleting files  |
+| `-safe-names` | `false`      | Rewrite file/folder names on the destination to plain ASCII (see below) |
 
 ### Expected library layout
 
@@ -129,6 +135,24 @@ It recurses through any depth of subfolders, so this layout isn't strictly
 required — it just finds every `.flac`, `.m3u`/`.m3u8`, and cover-art file
 and mirrors each one to the same relative path on the destination (with
 `.flac` replaced by `.mp3`).
+
+### Car stereos and `-safe-names`
+
+Some basic players, such as the stock VW Up! radio, can't read tracks
+whose file or folder names contain apostrophes, accented letters or other
+punctuation: the track shows up greyed out and is skipped. `-safe-names`
+rewrites every name on the destination to plain ASCII letters, digits,
+spaces and `-_.,()&+`. Accents are transliterated (`é` → `e`, `ß` → `ss`),
+other characters are dropped, and playlists are rewritten to match. The
+tags inside each MP3 are not changed, so titles still display as before.
+
+Switching `-safe-names` on or off for an existing destination re-transcodes
+every track whose name changes and deletes the old copy, so try `-dry-run`
+first. Use the same setting on every run for a given destination.
+
+```sh
+./flacmirror -safe-names /Volumes/MusicHDD/FLAC /Volumes/SDCARD/Music
+```
 
 ### Deletions and dry runs
 
