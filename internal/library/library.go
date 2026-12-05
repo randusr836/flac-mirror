@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/randusr836/flac-mirror/internal/safename"
 )
 
 // Kind identifies what kind of destination artifact a source file maps to.
@@ -88,9 +90,16 @@ func isAppleDouble(name string) bool {
 }
 
 // Scan walks sourceRoot and returns every FLAC, playlist and cover-art file
-// found, mapped to its destination-relative path and kind.
-func Scan(sourceRoot, destRoot string) ([]Item, error) {
+// found, mapped to its destination-relative path and kind. If safeNames is
+// set, every destination path component is rewritten with safename so
+// players with limited filename support (e.g. car stereos) can read it.
+func Scan(sourceRoot, destRoot string, safeNames bool) ([]Item, error) {
 	var items []Item
+	// Destination paths claimed so far, lower-cased because FAT/exFAT
+	// cards are case-insensitive. Used to keep two sources that clean up
+	// to the same name (e.g. "Don't.flac" and "Dont.flac") from
+	// overwriting each other.
+	taken := map[string]bool{}
 
 	err := walkSkippingReserved(sourceRoot, func(path string, d fs.DirEntry, err error) error {
 		if d.IsDir() {
@@ -126,6 +135,10 @@ func Scan(sourceRoot, destRoot string) ([]Item, error) {
 		} else {
 			destRel = relPath
 		}
+		if safeNames {
+			destRel = safename.Path(destRel)
+		}
+		destRel = uniquePath(destRel, taken)
 
 		info, err := d.Info()
 		if err != nil {
@@ -146,6 +159,21 @@ func Scan(sourceRoot, destRoot string) ([]Item, error) {
 	}
 
 	return items, nil
+}
+
+// uniquePath returns rel, or rel with " (2)", " (3)", ... inserted before
+// its extension if a case-insensitively equal path is already in taken,
+// and records the result in taken. Walk order is lexical, so the same
+// source tree always gets the same numbering.
+func uniquePath(rel string, taken map[string]bool) string {
+	ext := filepath.Ext(rel)
+	stem := strings.TrimSuffix(rel, ext)
+	candidate := rel
+	for n := 2; taken[strings.ToLower(candidate)]; n++ {
+		candidate = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+	}
+	taken[strings.ToLower(candidate)] = true
+	return candidate
 }
 
 // NeedsWork reports whether an item's destination is missing or older than

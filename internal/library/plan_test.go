@@ -32,7 +32,7 @@ func TestBuild(t *testing.T) {
 	orphan := filepath.Join(dest, "Artist", "Album", "old track.mp3")
 	mustWriteFile(t, orphan, "stale")
 
-	plan, err := Build(src, dest)
+	plan, err := Build(src, dest, false)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestBuildDestNotYetCreated(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "does-not-exist-yet")
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "01 Track.flac"), "flac")
 
-	plan, err := Build(src, dest)
+	plan, err := Build(src, dest, false)
 	if err != nil {
 		t.Fatalf("Build with missing dest root: %v", err)
 	}
@@ -100,5 +100,39 @@ func TestPruneEmptyDirs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "KeepMe", "track.mp3")); err != nil {
 		t.Errorf("expected KeepMe/track.mp3 to survive, stat err = %v", err)
+	}
+}
+
+func TestBuildRewritesStalePlaylists(t *testing.T) {
+	src := t.TempDir()
+	dest := t.TempDir()
+
+	// The source playlist predates its destination copy, so an mtime check
+	// alone would call it up to date, but the copy still points at the old,
+	// uncleaned filename.
+	srcPlaylist := filepath.Join(src, "Mix.m3u")
+	mustWriteFile(t, filepath.Join(dest, "Mix.m3u"), "Don't Cry.mp3\n")
+	mustWriteFile(t, srcPlaylist, "Don't Cry.flac\n")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(srcPlaylist, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := Build(src, dest, true)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(plan.ToCopy) != 1 {
+		t.Fatalf("ToCopy = %+v, want the stale playlist", plan.ToCopy)
+	}
+
+	// Once the destination matches, it's up to date again.
+	mustWriteFile(t, filepath.Join(dest, "Mix.m3u"), "Dont Cry.mp3\n")
+	plan, err = Build(src, dest, true)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(plan.ToCopy) != 0 || len(plan.UpToDate) != 1 {
+		t.Errorf("ToCopy = %+v, UpToDate = %+v; want playlist up to date", plan.ToCopy, plan.UpToDate)
 	}
 }

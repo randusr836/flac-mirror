@@ -36,9 +36,10 @@ type Event struct {
 
 // Options controls how Run executes a Plan.
 type Options struct {
-	Workers  int
-	Bitrate  string
-	DestRoot string
+	Workers   int
+	Bitrate   string
+	DestRoot  string
+	SafeNames bool // rewrite playlist entries to match safename'd files
 }
 
 // Run executes every job in plan across Options.Workers goroutines and
@@ -75,7 +76,7 @@ func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Eve
 				if ctx.Err() != nil {
 					return
 				}
-				runOne(ctx, item, opts.Bitrate, events)
+				runOne(ctx, item, opts, events)
 			}
 		}()
 	}
@@ -107,16 +108,16 @@ func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Eve
 	events <- Event{Type: EventAllDone}
 }
 
-func runOne(ctx context.Context, item library.Item, bitrate string, events chan<- Event) {
+func runOne(ctx context.Context, item library.Item, opts Options, events chan<- Event) {
 	events <- Event{Type: EventJobStart, Item: item}
 	start := time.Now()
 
 	var err error
 	switch item.Kind {
 	case library.KindTranscode:
-		err = transcode.ToMP3(ctx, item.SourcePath, item.DestPath, bitrate)
+		err = transcode.ToMP3(ctx, item.SourcePath, item.DestPath, opts.Bitrate)
 	case library.KindPlaylist:
-		err = copyfile.Playlist(item.SourcePath, item.DestPath)
+		err = copyfile.Playlist(item.SourcePath, item.DestPath, opts.SafeNames)
 	case library.KindCoverArt:
 		err = copyfile.Plain(item.SourcePath, item.DestPath)
 	}

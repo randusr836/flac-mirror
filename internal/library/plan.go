@@ -1,9 +1,12 @@
 package library
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
+
+	"github.com/randusr836/flac-mirror/internal/copyfile"
 )
 
 // Plan is the full set of work needed to bring destRoot in line with
@@ -17,9 +20,10 @@ type Plan struct {
 }
 
 // Build scans sourceRoot, compares it against the current state of
-// destRoot, and returns the resulting Plan.
-func Build(sourceRoot, destRoot string) (Plan, error) {
-	items, err := Scan(sourceRoot, destRoot)
+// destRoot, and returns the resulting Plan. safeNames is passed through to
+// Scan.
+func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
+	items, err := Scan(sourceRoot, destRoot, safeNames)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -30,7 +34,17 @@ func Build(sourceRoot, destRoot string) (Plan, error) {
 	for _, item := range items {
 		expected[item.DestPath] = true
 
-		stale, err := NeedsWork(item)
+		var stale bool
+		if item.Kind == KindPlaylist {
+			// Playlists are cheap to regenerate, and their content depends
+			// on how the tracks they list are named on the destination,
+			// which can change without the playlist itself changing (e.g.
+			// when filename cleanup is turned on). So compare what would be
+			// written against what's there rather than trusting mtimes.
+			stale, err = playlistNeedsWork(item, safeNames)
+		} else {
+			stale, err = NeedsWork(item)
+		}
 		if err != nil {
 			return Plan{}, err
 		}
@@ -52,6 +66,23 @@ func Build(sourceRoot, destRoot string) (Plan, error) {
 	plan.ToDelete = toDelete
 
 	return plan, nil
+}
+
+// playlistNeedsWork reports whether item's destination playlist is missing
+// or differs from what copyfile.RenderPlaylist would produce now.
+func playlistNeedsWork(item Item, safeNames bool) (bool, error) {
+	want, err := copyfile.RenderPlaylist(item.SourcePath, safeNames)
+	if err != nil {
+		return false, err
+	}
+	have, err := os.ReadFile(item.DestPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("reading %s: %w", item.DestPath, err)
+	}
+	return !bytes.Equal(want, have), nil
 }
 
 // findOrphans walks destRoot and returns every file not present in

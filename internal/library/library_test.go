@@ -77,7 +77,7 @@ func TestScan(t *testing.T) {
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "._01 Track.flac"), "appledouble junk")
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "notes.txt"), "ignored")
 
-	items, err := Scan(src, dest)
+	items, err := Scan(src, dest, false)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -164,5 +164,31 @@ func mustWriteFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScanSafeNames(t *testing.T) {
+	src := t.TempDir()
+	dest := "/dest"
+
+	mustWriteFile(t, filepath.Join(src, "Guns N' Roses", "Appetite", "01 Don't Cry.flac"), "a")
+	mustWriteFile(t, filepath.Join(src, "Guns N' Roses", "Appetite", "01 Dont Cry.flac"), "b")
+
+	items, err := Scan(src, dest, true)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	got := map[string]bool{}
+	for _, it := range items {
+		got[it.RelPath] = true
+	}
+	for _, want := range []string{
+		filepath.Join("Guns N Roses", "Appetite", "01 Dont Cry.mp3"),
+		filepath.Join("Guns N Roses", "Appetite", "01 Dont Cry (2).mp3"),
+	} {
+		if !got[want] {
+			t.Errorf("missing %q in %v", want, got)
+		}
 	}
 }
