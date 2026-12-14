@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/11cb5058-59fc-4cee-9e90-50a791796a82
 
 ## Requirements
 
-- [Go](https://go.dev/) 1.24+ (only to build it from source — not needed if you download a release binary)
+- [Go](https://go.dev/) 1.26+ (only to build it from source — not needed if you download a release binary)
 - [ffmpeg](https://ffmpeg.org/) on your `PATH`
 
 ### Installing ffmpeg
