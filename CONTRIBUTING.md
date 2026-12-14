@@ -6,7 +6,7 @@ Thanks for considering a contribution to flac-mirror!
 
 You'll need:
 
-- [Go](https://go.dev/) 1.24+
+- [Go](https://go.dev/) 1.26+
 - [ffmpeg](https://ffmpeg.org/) on your `PATH` (see the README for
   per-platform install instructions)
 

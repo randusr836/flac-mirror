@@ -1,13 +1,13 @@
 module github.com/randusr836/flac-mirror
 
-go 1.24.2
+go 1.26.0
 
 require (
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/mattn/go-isatty v0.0.24
-	golang.org/x/text v0.3.8
+	golang.org/x/text v0.45.0
 )
 
 require (
