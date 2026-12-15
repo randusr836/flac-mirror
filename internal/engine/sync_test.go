@@ -281,3 +281,51 @@ func TestRunCancelledIsNotAllDone(t *testing.T) {
 		}
 	}
 }
+
+// Either folder may be given as a symlink, and is then treated just like
+// the folder it points to.
+func TestSyncThroughSymlinks(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		linkSrc, linkDest bool
+	}{
+		{"source", true, false},
+		{"destination", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, dest := t.TempDir(), t.TempDir()
+			mustWriteFile(t, filepath.Join(src, "Artist", "1.flac"), "track")
+			mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "Artist/1.flac\n")
+			mustWriteFile(t, filepath.Join(dest, "Removed", "old.flac"), "old")
+			mustWriteFile(t, filepath.Join(dest, ".flacmirror-123.partial"), "tra")
+
+			srcArg, destArg := src, dest
+			if tc.linkSrc {
+				srcArg = symlinkTo(t, src)
+			}
+			if tc.linkDest {
+				destArg = symlinkTo(t, dest)
+			}
+
+			plan := runSync(t, srcArg, destArg, outputformat.FLAC, false)
+			if want := filepath.Join(destArg, "Removed", "old.flac"); len(plan.ToDelete) != 1 || plan.ToDelete[0] != want {
+				t.Errorf("ToDelete = %v, want just %s", plan.ToDelete, want)
+			}
+			assertTree(t, dest, map[string]string{
+				"Artist/1.flac": "track",
+				"Mix.m3u":       "Artist/1.flac\n",
+			})
+			assertNothingToDo(t, runSync(t, srcArg, destArg, outputformat.FLAC, false))
+		})
+	}
+}
+
+func symlinkTo(t *testing.T, target string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("can't create symlinks: %v", err)
+	}
+	return link
+}

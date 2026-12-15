@@ -24,7 +24,8 @@ type Plan struct {
 // Build scans sourceRoot, compares it against the current state of
 // destRoot, and returns the resulting Plan. format and safeNames are passed
 // through to Scan. It is an error for sourceRoot to be destRoot or inside
-// it, since the source files would be deleted.
+// it, since the source files would be deleted, or for a source without any
+// tracks to result in deletions.
 func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) (Plan, error) {
 	if err := checkOverlap(sourceRoot, destRoot); err != nil {
 		return Plan{}, err
@@ -37,9 +38,13 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 
 	var plan Plan
 	expected := make(map[string]bool, len(items))
+	hasTracks := false
 
 	for _, item := range items {
 		expected[item.DestPath] = true
+		if item.Kind == KindTranscode || item.Kind == KindTrackCopy {
+			hasTracks = true
+		}
 
 		var stale bool
 		if item.Kind == KindPlaylist {
@@ -71,6 +76,12 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 		return Plan{}, err
 	}
 	plan.ToDelete = toDelete
+
+	// Far more likely to be the wrong folder, or a drive that isn't
+	// mounted, than a request to empty the destination.
+	if !hasTracks && len(plan.ToDelete) > 0 {
+		return Plan{}, fmt.Errorf("no FLAC tracks found in source %q, so every track on destination %q would be deleted: check that the source is the right folder and is mounted", sourceRoot, destRoot)
+	}
 
 	return plan, nil
 }

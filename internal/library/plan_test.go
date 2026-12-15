@@ -138,3 +138,24 @@ func TestBuildRewritesStalePlaylists(t *testing.T) {
 		t.Errorf("ToCopy = %+v, UpToDate = %+v; want playlist up to date", plan.ToCopy, plan.UpToDate)
 	}
 }
+
+// A source with no Tracks is far more likely to be the wrong folder, or a
+// drive that isn't mounted, than a request to wipe the Destination.
+func TestBuildRefusesToWipeDestinationForEmptySource(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+
+	if _, err := Build(src, dest, outputformat.MP3, false); err != nil {
+		t.Errorf("Build with nothing to delete: %v", err)
+	}
+
+	mustWriteFile(t, filepath.Join(src, "cover.jpg"), "jpg")
+	mustWriteFile(t, filepath.Join(dest, "1.mp3"), "mp3")
+	if plan, err := Build(src, dest, outputformat.MP3, false); err == nil {
+		t.Errorf("Build succeeded, planning to delete %v", plan.ToDelete)
+	}
+
+	mustWriteFile(t, filepath.Join(src, "2.flac"), "track")
+	if plan, err := Build(src, dest, outputformat.MP3, false); err != nil || len(plan.ToDelete) != 1 {
+		t.Errorf("with a Track: ToDelete = %v, err = %v; want one deletion", plan.ToDelete, err)
+	}
+}

@@ -191,7 +191,8 @@ This will permanently delete 12 file(s) from /Volumes/SDCARD/Music. Continue? [y
 
 For the same reason, flac-mirror refuses to run if the source is the same
 folder as the destination or is inside it: your original files would be
-among those deleted.
+among those deleted. It also refuses to delete anything if it finds no FLAC
+tracks in the source, in case that's the wrong folder or an unmounted drive.
 
 To see what a run would do without changing anything:
 
