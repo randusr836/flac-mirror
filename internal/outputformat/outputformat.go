@@ -6,7 +6,9 @@ package outputformat
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Format is an Output format. The zero value is MP3, the default.
@@ -24,6 +26,10 @@ type spec struct {
 	// ffmpegArgs returns the ffmpeg output options that Transcode a Track
 	// to this format. It is nil if Tracks are copied unchanged instead.
 	ffmpegArgs func(bitrate string) []string
+
+	// maxBitrate is the highest bitrate, in bits per second, that the
+	// encoder uses whatever it's asked for. Only for Transcoded formats.
+	maxBitrate float64
 }
 
 // specs holds every supported format, indexed by Format. Adding a format
@@ -39,6 +45,7 @@ var specs = [...]spec{
 				"-id3v2_version", "3",
 			}
 		},
+		maxBitrate: 320_000,
 	},
 	FLAC: {name: "flac", ext: sourceExt},
 }
@@ -78,6 +85,34 @@ func (f Format) FFmpegArgs(bitrate string) []string {
 		return nil
 	}
 	return specs[f].ffmpegArgs(bitrate)
+}
+
+// EstimateSize returns roughly how many bytes a Track of the given duration
+// takes when Transcoded to this format at bitrate (as given to ffmpeg, e.g.
+// "320k"). It reports false if there's no telling.
+func (f Format) EstimateSize(duration time.Duration, bitrate string) (int64, bool) {
+	bits, ok := parseBitrate(bitrate)
+	if !ok || !f.Transcodes() || duration <= 0 {
+		return 0, false
+	}
+	return int64(min(bits, specs[f].maxBitrate) / 8 * duration.Seconds()), true
+}
+
+// parseBitrate returns the bits per second meant by the common ways of
+// writing a bitrate for ffmpeg: "320k", "320000" or "0.32M".
+func parseBitrate(s string) (float64, bool) {
+	unit := 1.0
+	switch {
+	case strings.HasSuffix(s, "k"), strings.HasSuffix(s, "K"):
+		unit = 1e3
+	case strings.HasSuffix(s, "M"):
+		unit = 1e6
+	}
+	if unit > 1 {
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	return n * unit, err == nil && n > 0
 }
 
 // IsTrack reports whether name is that of a Track in the Source library.

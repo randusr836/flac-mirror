@@ -83,13 +83,22 @@ func run() error {
 		return nil
 	}
 
+	spaceErr := checkSpace(plan, opts)
+
 	if opts.dryRun {
+		if spaceErr != nil {
+			fmt.Printf("Warning: %v\n", spaceErr)
+		}
 		fmt.Println("\nDry run, no files were changed.")
 		return nil
 	}
 
 	if err := library.CheckWritable(opts.dest); err != nil {
 		return err
+	}
+
+	if spaceErr != nil {
+		return spaceErr
 	}
 
 	if !opts.yes && len(plan.ToDelete) > 0 {

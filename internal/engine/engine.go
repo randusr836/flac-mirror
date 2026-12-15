@@ -57,8 +57,8 @@ func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Eve
 
 	events <- Event{Type: EventPlanReady, Plan: plan}
 
-	if opts.DestRoot != "" {
-		_ = library.RemovePartials(opts.DestRoot) // best effort
+	for _, path := range plan.Leftovers {
+		_ = os.Remove(path) // best effort
 	}
 
 	// Deletions are cheap; do them up front, sequentially.

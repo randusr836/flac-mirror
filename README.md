@@ -158,8 +158,7 @@ exactly what's in your library. Everything else works the same way, and
 Use the same setting on every run for a given destination. Changing it
 deletes every track there and replaces it in the new format, after the usual
 summary and confirmation prompt. FLAC tracks can take up several times more
-space than MP3s, and flac-mirror doesn't check that they'll fit, so make
-sure there's room before switching.
+space than MP3s; see [Free space](#free-space).
 
 ### Car stereos and `-safe-names`
 
@@ -200,6 +199,17 @@ To see what a run would do without changing anything:
 ./flacmirror -dry-run /Volumes/MusicHDD/FLAC /Volumes/SDCARD/Music
 ```
 
+### Free space
+
+Before changing anything, flac-mirror works out how much space the sync needs
+and compares it with what's free on the destination, counting the space freed
+by deletions. If space is tight, MP3 sizes are estimated from each track's
+length and `-bitrate`, which can take a minute for a large library on a slow
+drive.
+
+If the sync clearly won't fit, it stops without touching any files. If it's
+close, it prints a warning and carries on. `-dry-run` shows the same figures.
+
 ## Project layout
 
 ```
@@ -209,6 +219,7 @@ internal/library/     scans the source tree and builds the sync plan
 internal/outputformat/ the supported output formats (extension, ffmpeg arguments)
 internal/transcode/   runs ffmpeg to transcode tracks
 internal/copyfile/    plain file copies + playlist rewriting
+internal/diskspace/   free space lookup for each OS
 internal/engine/      worker pool that executes a plan, emits progress events
 internal/tui/         Bubble Tea progress UI
 ```
