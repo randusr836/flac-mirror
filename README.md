@@ -189,6 +189,10 @@ doing so (unless `-y` is passed) it asks for confirmation:
 This will permanently delete 12 file(s) from /Volumes/SDCARD/Music. Continue? [y/N]
 ```
 
+For the same reason, flac-mirror refuses to run if the source is the same
+folder as the destination or is inside it: your original files would be
+among those deleted.
+
 To see what a run would do without changing anything:
 
 ```sh
