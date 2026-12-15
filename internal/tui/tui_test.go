@@ -55,8 +55,8 @@ func TestModelApplyJobLifecycle(t *testing.T) {
 	if m.doneTranscode != 1 {
 		t.Errorf("doneTranscode = %d, want 1", m.doneTranscode)
 	}
-	if len(m.transcodeDs) != 1 || m.transcodeDs[0] != 2*time.Second {
-		t.Errorf("transcodeDs = %v, want [2s]", m.transcodeDs)
+	if len(m.trackDs) != 1 || m.trackDs[0] != 2*time.Second {
+		t.Errorf("trackDs = %v, want [2s]", m.trackDs)
 	}
 	if m.ErrCount() != 0 {
 		t.Errorf("ErrCount() = %d, want 0", m.ErrCount())
@@ -115,7 +115,7 @@ func TestEta(t *testing.T) {
 	t.Run("estimates from average duration divided across workers", func(t *testing.T) {
 		m := newTestModel(2)
 		m.totalTranscode, m.doneTranscode = 5, 1 // 4 remaining
-		m.transcodeDs = []time.Duration{10 * time.Second}
+		m.trackDs = []time.Duration{10 * time.Second}
 		// avg=10s, remaining=4, workers=2 -> 10*4/2 = 20s
 		if got := m.eta(); got != "20s" {
 			t.Errorf("eta() = %q, want %q", got, "20s")
@@ -125,7 +125,7 @@ func TestEta(t *testing.T) {
 	t.Run("zero workers treated as one", func(t *testing.T) {
 		m := newTestModel(0)
 		m.totalTranscode, m.doneTranscode = 2, 1
-		m.transcodeDs = []time.Duration{5 * time.Second}
+		m.trackDs = []time.Duration{5 * time.Second}
 		if got := m.eta(); got != "5s" {
 			t.Errorf("eta() = %q, want %q", got, "5s")
 		}
@@ -142,5 +142,24 @@ func TestTotalAndDoneAll(t *testing.T) {
 	}
 	if m.doneAll() != 3 {
 		t.Errorf("doneAll() = %d, want 3", m.doneAll())
+	}
+}
+
+func TestModelETACoversCopiedTracks(t *testing.T) {
+	m := newTestModel(1)
+	track := library.Item{RelPath: "01.flac", Kind: library.KindTrackCopy}
+	cover := library.Item{RelPath: "cover.jpg", Kind: library.KindCoverArt}
+
+	m.apply(engine.Event{Type: engine.EventPlanReady, Plan: library.Plan{
+		ToCopy: []library.Item{track, track, track, cover},
+	}})
+	m.apply(engine.Event{Type: engine.EventJobDone, Item: track, Duration: 10 * time.Second})
+	m.apply(engine.Event{Type: engine.EventJobDone, Item: cover, Duration: time.Millisecond})
+
+	if got := m.eta(); got != "20s" {
+		t.Errorf("eta() = %q, want 20s for the two remaining Tracks", got)
+	}
+	if m.doneCopy != 2 || m.doneTranscode != 0 {
+		t.Errorf("doneCopy=%d doneTranscode=%d, want 2 and 0", m.doneCopy, m.doneTranscode)
 	}
 }

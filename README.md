@@ -3,8 +3,9 @@
 [![tests](https://github.com/randusr836/flac-mirror/actions/workflows/test.yml/badge.svg)](https://github.com/randusr836/flac-mirror/actions/workflows/test.yml)
 
 A CLI tool that mirrors a FLAC music library onto a destination (e.g. an SD
-card) as 320kbps MP3s. It transcodes in parallel across CPU cores and
-shows live progress with an ETA in a terminal UI.
+card), either as MP3s (the default, 320kbps) or as unchanged FLACs. It
+works in parallel across CPU cores and shows live progress with an ETA in a
+terminal UI.
 
 The destination is kept as an exact mirror of the source: anything removed
 or renamed on the source is deleted from the destination too.
@@ -14,15 +15,19 @@ https://github.com/user-attachments/assets/11cb5058-59fc-4cee-9e90-50a791796a82
 
 ## Features
 
-- Transcodes `.flac` → `.mp3` (320kbps CBR) via `ffmpeg`, preserving tags
-- Parallel transcoding across all CPU cores (configurable)
+- Transcodes `.flac` → `.mp3` (320kbps CBR by default) via `ffmpeg`,
+  preserving tags
+- Or, for players that support FLAC, copies tracks unchanged
+  (`-output-format flac`), with no need for `ffmpeg`
+- Parallel transcoding and copying across all CPU cores (configurable)
 - Mirrors a `Artist/Album/Track` folder structure
 - Optionally (`-safe-names`) rewrites file and folder names on the
   destination to plain ASCII (`Don't Stop.flac` → `Dont Stop.mp3`,
   `Beyoncé` → `Beyonce`) for basic players that may skip
   such tracks. Tags are left untouched, so the player still shows the
   original titles
-- Rewrites `.m3u`/`.m3u8` playlists so they point at the new `.mp3` files
+- Rewrites `.m3u`/`.m3u8` playlists so they point at the tracks on the
+  destination
 - Copies cover art (`cover`/`folder`/`front`/`albumart`, `.jpg`/`.jpeg`/`.png`)
 - Skips files that are already up to date — only changed/new files are
   reprocessed on repeat runs
@@ -34,7 +39,8 @@ https://github.com/user-attachments/assets/11cb5058-59fc-4cee-9e90-50a791796a82
 ## Requirements
 
 - [Go](https://go.dev/) 1.26+ (only to build it from source — not needed if you download a release binary)
-- [ffmpeg](https://ffmpeg.org/) on your `PATH`
+- [ffmpeg](https://ffmpeg.org/) on your `PATH` (only for MP3 output — not
+  needed with `-output-format flac`)
 
 ### Installing ffmpeg
 
@@ -60,7 +66,7 @@ sudo dnf install ffmpeg        # Fedora
 sudo pacman -S ffmpeg          # Arch
 ```
 
-If `ffmpeg` isn't found, flac-mirror prints the relevant instructions for
+If `ffmpeg` is needed but isn't found, flac-mirror prints the relevant instructions for
 your OS and exits.
 
 ## Installing
@@ -68,7 +74,8 @@ your OS and exits.
 Download the archive for your platform from the
 [releases page](https://github.com/randusr836/flac-mirror/releases),
 extract it, and run the `flacmirror` binary (`flacmirror.exe` on Windows)
-directly — it has no runtime dependencies besides `ffmpeg`.
+directly — it has no runtime dependencies besides `ffmpeg`,
+and that only for MP3 output.
 
 ### Installing with Go
 
@@ -100,7 +107,7 @@ go build -o flacmirror ./cmd/flacmirror
 ./flacmirror /Volumes/MusicHDD/FLAC /Volumes/SDCARD/Music
 ```
 
-On first run this transcodes everything. On later runs, only new or
+On first run this transcodes (or copies) everything. On later runs, only new or
 changed files are processed, and anything removed from the source is
 deleted from the destination.
 
@@ -108,8 +115,9 @@ deleted from the destination.
 
 | Flag        | Default        | Description                                        |
 |-------------|----------------|-----------------------------------------------------|
-| `-j`        | number of CPUs | Number of parallel transcode workers                |
-| `-bitrate`  | `320k`         | MP3 CBR bitrate passed to ffmpeg                    |
+| `-output-format` | `mp3`     | What every track becomes on the destination: `mp3` or `flac` (see below) |
+| `-j`        | number of CPUs | Number of files to transcode or copy in parallel    |
+| `-bitrate`  | `320k`         | MP3 CBR bitrate passed to ffmpeg. An error with `-output-format flac` |
 | `-dry-run`  | `false`        | Show what would change without touching any files   |
 | `-y`        | `false`        | Skip the confirmation prompt before deleting files  |
 | `-safe-names` | `false`      | Rewrite file/folder names on the destination to plain ASCII (see below) |
@@ -134,7 +142,24 @@ FLAC/
 It recurses through any depth of subfolders, so this layout isn't strictly
 required — it just finds every `.flac`, `.m3u`/`.m3u8`, and cover-art file
 and mirrors each one to the same relative path on the destination (with
-`.flac` replaced by `.mp3`).
+`.flac` replaced by `.mp3`, unless the output format is `flac`).
+
+### FLAC output and `-output-format`
+
+If your player supports FLAC, `-output-format flac` copies every track byte
+for byte instead of transcoding it, so audio, tags and embedded artwork are
+exactly what's in your library. Everything else works the same way, and
+`ffmpeg` doesn't need to be installed.
+
+```sh
+./flacmirror -output-format flac /Volumes/MusicHDD/FLAC /Volumes/SDCARD/Music
+```
+
+Use the same setting on every run for a given destination. Changing it
+deletes every track there and replaces it in the new format, after the usual
+summary and confirmation prompt. FLAC tracks can take up several times more
+space than MP3s, and flac-mirror doesn't check that they'll fit, so make
+sure there's room before switching.
 
 ### Car stereos and `-safe-names`
 
@@ -144,9 +169,9 @@ punctuation: the track shows up greyed out and is skipped. `-safe-names`
 rewrites every name on the destination to plain ASCII letters, digits,
 spaces and `-_.,()&+`. Accents are transliterated (`é` → `e`, `ß` → `ss`),
 other characters are dropped, and playlists are rewritten to match. The
-tags inside each MP3 are not changed, so titles still display as before.
+tags inside each track are not changed, so titles still display as before.
 
-Switching `-safe-names` on or off for an existing destination re-transcodes
+Switching `-safe-names` on or off for an existing destination re-creates
 every track whose name changes and deletes the old copy, so try `-dry-run`
 first. Use the same setting on every run for a given destination.
 
@@ -176,7 +201,8 @@ To see what a run would do without changing anything:
 cmd/flacmirror/       CLI entry point (flags, confirmation prompt, wiring)
 internal/ffmpegutil/  ffmpeg detection + install instructions
 internal/library/     scans the source tree and builds the sync plan
-internal/transcode/   runs ffmpeg to produce MP3s
+internal/outputformat/ the supported output formats (extension, ffmpeg arguments)
+internal/transcode/   runs ffmpeg to transcode tracks
 internal/copyfile/    plain file copies + playlist rewriting
 internal/engine/      worker pool that executes a plan, emits progress events
 internal/tui/         Bubble Tea progress UI

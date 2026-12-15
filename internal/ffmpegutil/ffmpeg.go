@@ -1,5 +1,5 @@
 // Package ffmpegutil checks for and reports on the ffmpeg binary this tool
-// shells out to for all FLAC->MP3 transcoding.
+// shells out to for all transcoding.
 package ffmpegutil
 
 import (

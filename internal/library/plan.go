@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 )
 
 // Plan is the full set of work needed to bring destRoot in line with
@@ -14,16 +16,16 @@ import (
 // and which files on the destination are orphaned and should be deleted.
 type Plan struct {
 	ToTranscode []Item
-	ToCopy      []Item // playlists + cover art
+	ToCopy      []Item // playlists + cover art, and tracks if the output format copies them
 	UpToDate    []Item
 	ToDelete    []string // absolute paths under destRoot with no matching source item
 }
 
 // Build scans sourceRoot, compares it against the current state of
-// destRoot, and returns the resulting Plan. safeNames is passed through to
-// Scan.
-func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
-	items, err := Scan(sourceRoot, destRoot, safeNames)
+// destRoot, and returns the resulting Plan. format and safeNames are passed
+// through to Scan.
+func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) (Plan, error) {
+	items, err := Scan(sourceRoot, destRoot, format, safeNames)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -39,9 +41,9 @@ func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
 			// Playlists are cheap to regenerate, and their content depends
 			// on how the tracks they list are named on the destination,
 			// which can change without the playlist itself changing (e.g.
-			// when filename cleanup is turned on). So compare what would be
+			// when the output format changes or filename cleanup is turned on). So compare what would be
 			// written against what's there rather than trusting mtimes.
-			stale, err = playlistNeedsWork(item, safeNames)
+			stale, err = playlistNeedsWork(item, format, safeNames)
 		} else {
 			stale, err = NeedsWork(item)
 		}
@@ -70,8 +72,8 @@ func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
 
 // playlistNeedsWork reports whether item's destination playlist is missing
 // or differs from what copyfile.RenderPlaylist would produce now.
-func playlistNeedsWork(item Item, safeNames bool) (bool, error) {
-	want, err := copyfile.RenderPlaylist(item.SourcePath, safeNames)
+func playlistNeedsWork(item Item, format outputformat.Format, safeNames bool) (bool, error) {
+	want, err := copyfile.RenderPlaylist(item.SourcePath, format, safeNames)
 	if err != nil {
 		return false, err
 	}
@@ -86,17 +88,29 @@ func playlistNeedsWork(item Item, safeNames bool) (bool, error) {
 }
 
 // findOrphans walks destRoot and returns every file not present in
-// expected. destRoot may not exist yet, which is not an error.
+// expected. destRoot may not exist yet, which is not an error. Temporary
+// files left by interrupted copies aren't included: see RemovePartials.
 func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
 	var orphans []string
+
+	// On case-insensitive filesystems (FAT/exFAT cards), a file whose name
+	// differs from an expected one only by case is that expected file.
+	byLower := make(map[string]string, len(expected))
+	for path := range expected {
+		byLower[strings.ToLower(path)] = path
+	}
 
 	err := walkSkippingReserved(destRoot, func(path string, d fs.DirEntry, err error) error {
 		if d.IsDir() {
 			return nil
 		}
-		if !expected[path] {
-			orphans = append(orphans, path)
+		if expected[path] || copyfile.IsPartial(d.Name()) {
+			return nil
 		}
+		if want, ok := byLower[strings.ToLower(path)]; ok && sameFile(path, want) {
+			return nil
+		}
+		orphans = append(orphans, path)
 		return nil
 	})
 	if err != nil {
@@ -104,6 +118,27 @@ func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
 	}
 
 	return orphans, nil
+}
+
+func sameFile(a, b string) bool {
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(b)
+	return err == nil && os.SameFile(aInfo, bInfo)
+}
+
+// RemovePartials deletes temporary files left under root by copies that
+// were interrupted. They're this tool's own, so unlike orphans they are
+// neither reported nor subject to confirmation.
+func RemovePartials(root string) error {
+	return walkSkippingReserved(root, func(path string, d fs.DirEntry, err error) error {
+		if !d.IsDir() && copyfile.IsPartial(d.Name()) {
+			return os.Remove(path)
+		}
+		return nil
+	})
 }
 
 // PruneEmptyDirs removes any directory under root that is empty (or only

@@ -10,6 +10,7 @@ import (
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
 	"github.com/randusr836/flac-mirror/internal/library"
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 	"github.com/randusr836/flac-mirror/internal/transcode"
 )
 
@@ -36,20 +37,29 @@ type Event struct {
 
 // Options controls how Run executes a Plan.
 type Options struct {
-	Workers   int
-	Bitrate   string
-	DestRoot  string
-	SafeNames bool // rewrite playlist entries to match safename'd files
+	Workers  int
+	Bitrate  string // when transcoding
+	DestRoot string
+
+	// OutputFormat and SafeNames must match what plan was built with, so
+	// that playlist entries match the names of the files they list.
+	OutputFormat outputformat.Format
+	SafeNames    bool
 }
 
 // Run executes every job in plan across Options.Workers goroutines and
 // deletes every orphaned path in plan.ToDelete, sending an Event for each
 // step on events. events is closed when Run returns. Run respects
-// ctx cancellation, aborting remaining work.
+// ctx cancellation, aborting remaining work, in which case there is no
+// EventAllDone.
 func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Event) {
 	defer close(events)
 
 	events <- Event{Type: EventPlanReady, Plan: plan}
+
+	if opts.DestRoot != "" {
+		_ = library.RemovePartials(opts.DestRoot) // best effort
+	}
 
 	// Deletions are cheap; do them up front, sequentially.
 	for _, path := range plan.ToDelete {
@@ -105,7 +115,9 @@ func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Eve
 		_ = library.PruneEmptyDirs(opts.DestRoot) // best effort
 	}
 
-	events <- Event{Type: EventAllDone}
+	if ctx.Err() == nil {
+		events <- Event{Type: EventAllDone}
+	}
 }
 
 func runOne(ctx context.Context, item library.Item, opts Options, events chan<- Event) {
@@ -115,11 +127,11 @@ func runOne(ctx context.Context, item library.Item, opts Options, events chan<- 
 	var err error
 	switch item.Kind {
 	case library.KindTranscode:
-		err = transcode.ToMP3(ctx, item.SourcePath, item.DestPath, opts.Bitrate)
+		err = transcode.Track(ctx, item.SourcePath, item.DestPath, opts.OutputFormat, opts.Bitrate)
 	case library.KindPlaylist:
-		err = copyfile.Playlist(item.SourcePath, item.DestPath, opts.SafeNames)
-	case library.KindCoverArt:
-		err = copyfile.Plain(item.SourcePath, item.DestPath)
+		err = copyfile.Playlist(item.SourcePath, item.DestPath, opts.OutputFormat, opts.SafeNames)
+	case library.KindTrackCopy, library.KindCoverArt:
+		err = copyfile.Plain(ctx, item.SourcePath, item.DestPath)
 	}
 
 	events <- Event{Type: EventJobDone, Item: item, Err: err, Duration: time.Since(start)}

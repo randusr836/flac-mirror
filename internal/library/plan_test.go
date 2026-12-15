@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 )
 
 func TestBuild(t *testing.T) {
@@ -32,7 +34,7 @@ func TestBuild(t *testing.T) {
 	orphan := filepath.Join(dest, "Artist", "Album", "old track.mp3")
 	mustWriteFile(t, orphan, "stale")
 
-	plan, err := Build(src, dest, false)
+	plan, err := Build(src, dest, outputformat.MP3, false)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -56,7 +58,7 @@ func TestBuildDestNotYetCreated(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "does-not-exist-yet")
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "01 Track.flac"), "flac")
 
-	plan, err := Build(src, dest, false)
+	plan, err := Build(src, dest, outputformat.MP3, false)
 	if err != nil {
 		t.Fatalf("Build with missing dest root: %v", err)
 	}
@@ -118,7 +120,7 @@ func TestBuildRewritesStalePlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := Build(src, dest, true)
+	plan, err := Build(src, dest, outputformat.MP3, true)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -128,7 +130,7 @@ func TestBuildRewritesStalePlaylists(t *testing.T) {
 
 	// Once the destination matches, it's up to date again.
 	mustWriteFile(t, filepath.Join(dest, "Mix.m3u"), "Dont Cry.mp3\n")
-	plan, err = Build(src, dest, true)
+	plan, err = Build(src, dest, outputformat.MP3, true)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

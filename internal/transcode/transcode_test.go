@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 )
 
 func TestSummarize(t *testing.T) {
@@ -60,7 +62,7 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
-func TestToMP3(t *testing.T) {
+func TestTrack(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not on PATH, skipping integration test")
 	}
@@ -75,8 +77,8 @@ func TestToMP3(t *testing.T) {
 	}
 
 	dest := filepath.Join(dir, "out", "track.mp3")
-	if err := ToMP3(context.Background(), src, dest, "320k"); err != nil {
-		t.Fatalf("ToMP3: %v", err)
+	if err := Track(context.Background(), src, dest, outputformat.MP3, "320k"); err != nil {
+		t.Fatalf("Track: %v", err)
 	}
 
 	info, err := os.Stat(dest)
@@ -88,7 +90,7 @@ func TestToMP3(t *testing.T) {
 	}
 }
 
-func TestToMP3FailureCleansUpOutput(t *testing.T) {
+func TestTrackFailureCleansUpOutput(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not on PATH, skipping integration test")
 	}
@@ -100,9 +102,9 @@ func TestToMP3FailureCleansUpOutput(t *testing.T) {
 	}
 
 	dest := filepath.Join(dir, "corrupt.mp3")
-	err := ToMP3(context.Background(), src, dest, "320k")
+	err := Track(context.Background(), src, dest, outputformat.MP3, "320k")
 	if err == nil {
-		t.Fatal("expected ToMP3 to fail on corrupt input")
+		t.Fatal("expected Track to fail on corrupt input")
 	}
 	if !strings.Contains(err.Error(), "ffmpeg failed") {
 		t.Errorf("error = %v, want it to mention ffmpeg failure", err)

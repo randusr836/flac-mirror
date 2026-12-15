@@ -1,22 +1,27 @@
 // Package copyfile handles the non-transcoding destination writes: plain
-// file copies (cover art) and playlist rewriting (.m3u/.m3u8).
+// file copies (cover art, and tracks that are kept as FLAC) and playlist rewriting (.m3u/.m3u8).
 package copyfile
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 	"github.com/randusr836/flac-mirror/internal/safename"
 )
 
 // Plain copies src to dest byte-for-byte, creating dest's parent directory
-// if needed.
-func Plain(src, dest string) error {
+// if needed. The copy is written under a temporary name and only renamed to
+// dest once complete: a truncated file left at dest by an interrupted run
+// would be newer than src, so would pass for up to date forever. If ctx is
+// cancelled the copy is abandoned.
+func Plain(ctx context.Context, src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("creating destination directory: %w", err)
 	}
@@ -27,24 +32,60 @@ func Plain(src, dest string) error {
 	}
 	defer in.Close()
 
-	out, err := os.Create(dest)
+	// Not derived from dest's name, which may already be as long as the
+	// filesystem allows.
+	out, err := os.CreateTemp(filepath.Dir(dest), partialPrefix+"*"+partialSuffix)
 	if err != nil {
-		return fmt.Errorf("creating %s: %w", dest, err)
+		return fmt.Errorf("creating temporary file for %s: %w", dest, err)
 	}
-	defer out.Close()
+	partial := out.Name()
+	_ = out.Chmod(0o644) // CreateTemp makes it private; FAT may not support this
 
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(dest)
+	_, err = io.Copy(out, ctxReader{ctx, in})
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(partial, dest)
+	}
+	if err != nil {
+		os.Remove(partial)
 		return fmt.Errorf("copying %s to %s: %w", src, dest, err)
 	}
-	return out.Close()
+	return nil
+}
+
+// Temporary files written by Plain are named partialPrefix + random digits +
+// partialSuffix.
+const (
+	partialPrefix = ".flacmirror-"
+	partialSuffix = ".partial"
+)
+
+// IsPartial reports whether name is that of a temporary file written by
+// Plain. One that's still there on a later run was left by an interrupted
+// copy.
+func IsPartial(name string) bool {
+	return strings.HasPrefix(name, partialPrefix) && strings.HasSuffix(name, partialSuffix)
+}
+
+// ctxReader is a reader that fails once ctx is cancelled.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // Playlist copies src (a .m3u/.m3u8 file) to dest, with its entries
 // rewritten by RenderPlaylist.
-func Playlist(src, dest string, safeNames bool) error {
-	data, err := RenderPlaylist(src, safeNames)
+func Playlist(src, dest string, format outputformat.Format, safeNames bool) error {
+	data, err := RenderPlaylist(src, format, safeNames)
 	if err != nil {
 		return err
 	}
@@ -59,12 +100,12 @@ func Playlist(src, dest string, safeNames bool) error {
 }
 
 // RenderPlaylist reads src (a .m3u/.m3u8 file) and returns its contents as
-// they should appear on the destination: .flac references on non-comment
-// lines become .mp3 so the playlist plays the transcoded files, and if
+// they should appear on the destination: tracks listed on non-comment lines
+// get the name they have there in the given output format, and if
 // safeNames is set, relative entries are also passed through safename.Path
 // so they match the renamed files (absolute paths and URLs are left
 // alone).
-func RenderPlaylist(src string, safeNames bool) ([]byte, error) {
+func RenderPlaylist(src string, format outputformat.Format, safeNames bool) ([]byte, error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", src, err)
@@ -82,9 +123,7 @@ func RenderPlaylist(src string, safeNames bool) ([]byte, error) {
 			continue
 		}
 
-		if ext := filepath.Ext(line); strings.EqualFold(ext, ".flac") {
-			line = line[:len(line)-len(ext)] + ".mp3"
-		}
+		line = format.TrackName(line)
 		if safeNames && isRelativeEntry(trimmed) {
 			line = safename.Path(strings.TrimSpace(line))
 		}
