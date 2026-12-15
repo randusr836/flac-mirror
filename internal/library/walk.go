@@ -32,8 +32,28 @@ func isSkippedDir(name string) bool {
 // (either is treated as "nothing here" rather than a fatal error) so a
 // scan of an external/removable volume doesn't abort over metadata the
 // current user isn't allowed to read.
+//
+// If root is a symlink, the folder it points to is walked, which WalkDir
+// alone wouldn't do. Paths passed to fn are under root as given either way.
 func walkSkippingReserved(root string, fn fs.WalkDirFunc) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	resolved, err := filepath.EvalSymlinks(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		resolved = root
+	}
+
+	return filepath.WalkDir(resolved, func(path string, d fs.DirEntry, err error) error {
+		if path == resolved {
+			path = root
+		} else {
+			rel, relErr := filepath.Rel(resolved, path)
+			if relErr != nil {
+				return relErr
+			}
+			path = filepath.Join(root, rel)
+		}
 		if err != nil {
 			if os.IsNotExist(err) || os.IsPermission(err) {
 				if d != nil && d.IsDir() {
