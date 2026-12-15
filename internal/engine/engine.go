@@ -50,11 +50,16 @@ type Options struct {
 // Run executes every job in plan across Options.Workers goroutines and
 // deletes every orphaned path in plan.ToDelete, sending an Event for each
 // step on events. events is closed when Run returns. Run respects
-// ctx cancellation, aborting remaining work.
+// ctx cancellation, aborting remaining work, in which case there is no
+// EventAllDone.
 func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Event) {
 	defer close(events)
 
 	events <- Event{Type: EventPlanReady, Plan: plan}
+
+	if opts.DestRoot != "" {
+		_ = library.RemovePartials(opts.DestRoot) // best effort
+	}
 
 	// Deletions are cheap; do them up front, sequentially.
 	for _, path := range plan.ToDelete {
@@ -110,7 +115,9 @@ func Run(ctx context.Context, plan library.Plan, opts Options, events chan<- Eve
 		_ = library.PruneEmptyDirs(opts.DestRoot) // best effort
 	}
 
-	events <- Event{Type: EventAllDone}
+	if ctx.Err() == nil {
+		events <- Event{Type: EventAllDone}
+	}
 }
 
 func runOne(ctx context.Context, item library.Item, opts Options, events chan<- Event) {
@@ -124,7 +131,7 @@ func runOne(ctx context.Context, item library.Item, opts Options, events chan<- 
 	case library.KindPlaylist:
 		err = copyfile.Playlist(item.SourcePath, item.DestPath, opts.OutputFormat, opts.SafeNames)
 	case library.KindTrackCopy, library.KindCoverArt:
-		err = copyfile.Plain(item.SourcePath, item.DestPath)
+		err = copyfile.Plain(ctx, item.SourcePath, item.DestPath)
 	}
 
 	events <- Event{Type: EventJobDone, Item: item, Err: err, Duration: time.Since(start)}

@@ -5,6 +5,7 @@ package copyfile
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -18,9 +19,9 @@ import (
 // Plain copies src to dest byte-for-byte, creating dest's parent directory
 // if needed. The copy is written under a temporary name and only renamed to
 // dest once complete: a truncated file left at dest by an interrupted run
-// would be newer than src, so would pass for up to date forever. A leftover
-// temporary file is just an orphan, deleted by the next run.
-func Plain(src, dest string) error {
+// would be newer than src, so would pass for up to date forever. If ctx is
+// cancelled the copy is abandoned.
+func Plain(ctx context.Context, src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("creating destination directory: %w", err)
 	}
@@ -31,13 +32,16 @@ func Plain(src, dest string) error {
 	}
 	defer in.Close()
 
-	partial := dest + ".partial"
-	out, err := os.Create(partial)
+	// Not derived from dest's name, which may already be as long as the
+	// filesystem allows.
+	out, err := os.CreateTemp(filepath.Dir(dest), partialPrefix+"*"+partialSuffix)
 	if err != nil {
-		return fmt.Errorf("creating %s: %w", partial, err)
+		return fmt.Errorf("creating temporary file for %s: %w", dest, err)
 	}
+	partial := out.Name()
+	_ = out.Chmod(0o644) // CreateTemp makes it private; FAT may not support this
 
-	_, err = io.Copy(out, in)
+	_, err = io.Copy(out, ctxReader{ctx, in})
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
@@ -49,6 +53,33 @@ func Plain(src, dest string) error {
 		return fmt.Errorf("copying %s to %s: %w", src, dest, err)
 	}
 	return nil
+}
+
+// Temporary files written by Plain are named partialPrefix + random digits +
+// partialSuffix.
+const (
+	partialPrefix = ".flacmirror-"
+	partialSuffix = ".partial"
+)
+
+// IsPartial reports whether name is that of a temporary file written by
+// Plain. One that's still there on a later run was left by an interrupted
+// copy.
+func IsPartial(name string) bool {
+	return strings.HasPrefix(name, partialPrefix) && strings.HasSuffix(name, partialSuffix)
+}
+
+// ctxReader is a reader that fails once ctx is cancelled.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // Playlist copies src (a .m3u/.m3u8 file) to dest, with its entries

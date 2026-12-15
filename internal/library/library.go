@@ -94,7 +94,9 @@ func isAppleDouble(name string) bool {
 // Scan walks sourceRoot and returns every FLAC, playlist and cover-art file
 // found, mapped to its destination-relative path and kind. Tracks are named
 // and either transcoded or copied according to format. If safeNames is set, every destination path component is rewritten with safename so
-// players with limited filename support (e.g. car stereos) can read it.
+// players with limited filename support (e.g. car stereos) can read it. If
+// destRoot is inside sourceRoot it is skipped, so that the mirror isn't
+// mirrored into itself.
 func Scan(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) ([]Item, error) {
 	var items []Item
 	// Destination paths claimed so far, lower-cased because FAT/exFAT
@@ -103,8 +105,18 @@ func Scan(sourceRoot, destRoot string, format outputformat.Format, safeNames boo
 	// overwriting each other.
 	taken := map[string]bool{}
 
-	err := walkSkippingReserved(sourceRoot, func(path string, d fs.DirEntry, err error) error {
+	destInfo, err := os.Stat(destRoot)
+	if err != nil {
+		destInfo = nil // not created yet, so there's nothing to skip
+	}
+
+	err = walkSkippingReserved(sourceRoot, func(path string, d fs.DirEntry, err error) error {
 		if d.IsDir() {
+			if destInfo != nil && path != sourceRoot {
+				if info, err := d.Info(); err == nil && os.SameFile(info, destInfo) {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 

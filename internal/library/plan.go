@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
 	"github.com/randusr836/flac-mirror/internal/outputformat"
@@ -87,17 +88,29 @@ func playlistNeedsWork(item Item, format outputformat.Format, safeNames bool) (b
 }
 
 // findOrphans walks destRoot and returns every file not present in
-// expected. destRoot may not exist yet, which is not an error.
+// expected. destRoot may not exist yet, which is not an error. Temporary
+// files left by interrupted copies aren't included: see RemovePartials.
 func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
 	var orphans []string
+
+	// On case-insensitive filesystems (FAT/exFAT cards), a file whose name
+	// differs from an expected one only by case is that expected file.
+	byLower := make(map[string]string, len(expected))
+	for path := range expected {
+		byLower[strings.ToLower(path)] = path
+	}
 
 	err := walkSkippingReserved(destRoot, func(path string, d fs.DirEntry, err error) error {
 		if d.IsDir() {
 			return nil
 		}
-		if !expected[path] {
-			orphans = append(orphans, path)
+		if expected[path] || copyfile.IsPartial(d.Name()) {
+			return nil
 		}
+		if want, ok := byLower[strings.ToLower(path)]; ok && sameFile(path, want) {
+			return nil
+		}
+		orphans = append(orphans, path)
 		return nil
 	})
 	if err != nil {
@@ -105,6 +118,27 @@ func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
 	}
 
 	return orphans, nil
+}
+
+func sameFile(a, b string) bool {
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(b)
+	return err == nil && os.SameFile(aInfo, bInfo)
+}
+
+// RemovePartials deletes temporary files left under root by copies that
+// were interrupted. They're this tool's own, so unlike orphans they are
+// neither reported nor subject to confirmation.
+func RemovePartials(root string) error {
+	return walkSkippingReserved(root, func(path string, d fs.DirEntry, err error) error {
+		if !d.IsDir() && copyfile.IsPartial(d.Name()) {
+			return os.Remove(path)
+		}
+		return nil
+	})
 }
 
 // PruneEmptyDirs removes any directory under root that is empty (or only

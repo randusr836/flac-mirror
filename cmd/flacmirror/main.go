@@ -119,6 +119,9 @@ func run() error {
 		}
 	} else {
 		errCount = runPlain(events)
+		if ctx.Err() != nil {
+			return errors.New("interrupted before the sync finished")
+		}
 	}
 
 	if errCount > 0 {

@@ -216,3 +216,68 @@ func TestSyncMP3(t *testing.T) {
 	runSync(t, src, dest, outputformat.MP3, true)
 	assertMP3("Artist/01 Dont.mp3", "Artist/01 Dont.mp3")
 }
+
+func TestSyncFLACDestInsideSource(t *testing.T) {
+	src := t.TempDir()
+	dest := filepath.Join(src, "card")
+	mustWriteFile(t, filepath.Join(src, "Artist", "1.flac"), "track")
+
+	runSync(t, src, dest, outputformat.FLAC, false)
+	assertNothingToDo(t, runSync(t, src, dest, outputformat.FLAC, false))
+	assertTree(t, dest, map[string]string{"Artist/1.flac": "track"})
+}
+
+// On a case-insensitive Destination the old and new names are the same
+// file, which must not be deleted as an orphan of itself.
+func TestSyncFLACCaseOnlyRename(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "1.flac"), "track")
+	runSync(t, src, dest, outputformat.FLAC, false)
+
+	if err := os.Rename(filepath.Join(src, "1.flac"), filepath.Join(src, "1.FLAC")); err != nil {
+		t.Fatal(err)
+	}
+	runSync(t, src, dest, outputformat.FLAC, false)
+
+	got := tree(t, dest)
+	if len(got) != 1 {
+		t.Fatalf("destination = %q, want just the one Track", got)
+	}
+	for name, content := range got {
+		if !strings.EqualFold(name, "1.flac") || content != "track" {
+			t.Errorf("destination = %q, want the Track", got)
+		}
+	}
+}
+
+// A temporary file left by a run that was killed mid-copy is cleaned up
+// without counting as a deletion, which would need the user's confirmation.
+func TestSyncCleansUpInterruptedCopy(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "1.flac"), "track")
+	mustWriteFile(t, filepath.Join(dest, ".flacmirror-123.partial"), "tra")
+
+	plan := runSync(t, src, dest, outputformat.FLAC, false)
+	if len(plan.ToDelete) != 0 {
+		t.Errorf("ToDelete = %v, want none", plan.ToDelete)
+	}
+	assertTree(t, dest, map[string]string{"1.flac": "track"})
+}
+
+func TestRunCancelledIsNotAllDone(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "1.flac"), "track")
+	plan, err := library.Build(src, dest, outputformat.FLAC, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	events := make(chan Event)
+	go Run(ctx, plan, Options{Workers: 1, DestRoot: dest, OutputFormat: outputformat.FLAC}, events)
+	for _, ev := range collect(events) {
+		if ev.Type == EventAllDone {
+			t.Error("cancelled run reported EventAllDone")
+		}
+	}
+}

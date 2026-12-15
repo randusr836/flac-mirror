@@ -1,8 +1,11 @@
 package copyfile
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/randusr836/flac-mirror/internal/outputformat"
@@ -15,7 +18,7 @@ func TestPlain(t *testing.T) {
 	}
 
 	dest := filepath.Join(t.TempDir(), "nested", "deep", "cover.jpg")
-	if err := Plain(src, dest); err != nil {
+	if err := Plain(context.Background(), src, dest); err != nil {
 		t.Fatalf("Plain: %v", err)
 	}
 
@@ -30,7 +33,7 @@ func TestPlain(t *testing.T) {
 
 func TestPlainMissingSource(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "cover.jpg")
-	if err := Plain(filepath.Join(t.TempDir(), "does-not-exist.jpg"), dest); err == nil {
+	if err := Plain(context.Background(), filepath.Join(t.TempDir(), "does-not-exist.jpg"), dest); err == nil {
 		t.Fatal("expected error for missing source, got nil")
 	}
 }
@@ -113,7 +116,7 @@ func TestPlainFailureKeepsExistingDest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Plain(t.TempDir(), dest); err == nil {
+	if err := Plain(context.Background(), t.TempDir(), dest); err == nil {
 		t.Fatal("expected error for unreadable source, got nil")
 	}
 
@@ -126,5 +129,33 @@ func TestPlainFailureKeepsExistingDest(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Errorf("leftover files after a failed copy: %v", entries)
+	}
+}
+
+func TestPlainCancelled(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "track.flac")
+	if err := os.WriteFile(src, []byte("audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	dir := t.TempDir()
+	if err := Plain(ctx, src, filepath.Join(dir, "track.flac")); !errors.Is(err, context.Canceled) {
+		t.Errorf("Plain error = %v, want context.Canceled", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("cancelled copy left %v (err %v)", entries, err)
+	}
+}
+
+func TestPlainLongName(t *testing.T) {
+	name := strings.Repeat("a", 250) + ".flac" // 255 bytes, the usual limit
+	src := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(src, []byte("audio"), 0o644); err != nil {
+		t.Skipf("filesystem doesn't allow long names: %v", err)
+	}
+	if err := Plain(context.Background(), src, filepath.Join(t.TempDir(), name)); err != nil {
+		t.Errorf("Plain: %v", err)
 	}
 }
