@@ -53,6 +53,7 @@ type Item struct {
 	DestPath      string
 	Kind          Kind
 	SourceModTime time.Time
+	SourceSize    int64
 }
 
 var coverArtBaseNames = map[string]bool{
@@ -163,6 +164,7 @@ func Scan(sourceRoot, destRoot string, format outputformat.Format, safeNames boo
 			DestPath:      filepath.Join(destRoot, destRel),
 			Kind:          kind,
 			SourceModTime: info.ModTime(),
+			SourceSize:    info.Size(),
 		})
 		return nil
 	})

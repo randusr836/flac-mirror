@@ -19,6 +19,11 @@ type Plan struct {
 	ToCopy      []Item // playlists + cover art, and tracks if the output format copies them
 	UpToDate    []Item
 	ToDelete    []string // absolute paths under destRoot with no matching source item
+
+	// Leftovers are temporary files left on the destination by copies that
+	// were interrupted. They're this tool's own, so unlike ToDelete they
+	// are removed without being reported or needing confirmation.
+	Leftovers []string
 }
 
 // Build scans sourceRoot, compares it against the current state of
@@ -71,11 +76,12 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 		}
 	}
 
-	toDelete, err := findOrphans(destRoot, expected)
+	toDelete, leftovers, err := findOrphans(destRoot, expected)
 	if err != nil {
 		return Plan{}, err
 	}
 	plan.ToDelete = toDelete
+	plan.Leftovers = leftovers
 
 	// Far more likely to be the wrong folder, or a drive that isn't
 	// mounted, than a request to empty the destination.
@@ -105,9 +111,8 @@ func playlistNeedsWork(item Item, format outputformat.Format, safeNames bool) (b
 
 // findOrphans walks destRoot and returns every file not present in
 // expected. destRoot may not exist yet, which is not an error. Temporary
-// files left by interrupted copies aren't included: see RemovePartials.
-func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
-	var orphans []string
+// files left by interrupted copies are returned separately.
+func findOrphans(destRoot string, expected map[string]bool) (orphans, leftovers []string, err error) {
 
 	// On case-insensitive filesystems (FAT/exFAT cards), a file whose name
 	// differs from an expected one only by case is that expected file.
@@ -116,11 +121,15 @@ func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
 		byLower[strings.ToLower(path)] = path
 	}
 
-	err := walkSkippingReserved(destRoot, func(path string, d fs.DirEntry, err error) error {
+	err = walkSkippingReserved(destRoot, func(path string, d fs.DirEntry, err error) error {
 		if d.IsDir() {
 			return nil
 		}
-		if expected[path] || copyfile.IsPartial(d.Name()) {
+		if expected[path] {
+			return nil
+		}
+		if copyfile.IsPartial(d.Name()) {
+			leftovers = append(leftovers, path)
 			return nil
 		}
 		if want, ok := byLower[strings.ToLower(path)]; ok && sameFile(path, want) {
@@ -130,10 +139,10 @@ func findOrphans(destRoot string, expected map[string]bool) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("scanning %s for orphaned files: %w", destRoot, err)
+		return nil, nil, fmt.Errorf("scanning %s for orphaned files: %w", destRoot, err)
 	}
 
-	return orphans, nil
+	return orphans, leftovers, nil
 }
 
 func sameFile(a, b string) bool {
@@ -143,18 +152,6 @@ func sameFile(a, b string) bool {
 	}
 	bInfo, err := os.Stat(b)
 	return err == nil && os.SameFile(aInfo, bInfo)
-}
-
-// RemovePartials deletes temporary files left under root by copies that
-// were interrupted. They're this tool's own, so unlike orphans they are
-// neither reported nor subject to confirmation.
-func RemovePartials(root string) error {
-	return walkSkippingReserved(root, func(path string, d fs.DirEntry, err error) error {
-		if !d.IsDir() && copyfile.IsPartial(d.Name()) {
-			return os.Remove(path)
-		}
-		return nil
-	})
 }
 
 // PruneEmptyDirs removes any directory under root that is empty (or only

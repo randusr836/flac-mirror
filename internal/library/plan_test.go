@@ -75,7 +75,7 @@ func TestFindOrphansSkipsReservedDirs(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dest, ".Spotlight-V100", "store.db"), "index")
 	mustWriteFile(t, filepath.Join(dest, "Artist", "Album", "track.mp3"), "mp3")
 
-	orphans, err := findOrphans(dest, map[string]bool{
+	orphans, _, err := findOrphans(dest, map[string]bool{
 		filepath.Join(dest, "Artist", "Album", "track.mp3"): true,
 	})
 	if err != nil {
