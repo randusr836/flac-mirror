@@ -23,8 +23,13 @@ type Plan struct {
 
 // Build scans sourceRoot, compares it against the current state of
 // destRoot, and returns the resulting Plan. format and safeNames are passed
-// through to Scan.
+// through to Scan. It is an error for sourceRoot to be destRoot or inside
+// it, since the source files would be deleted.
 func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) (Plan, error) {
+	if err := checkOverlap(sourceRoot, destRoot); err != nil {
+		return Plan{}, err
+	}
+
 	items, err := Scan(sourceRoot, destRoot, format, safeNames)
 	if err != nil {
 		return Plan{}, err
