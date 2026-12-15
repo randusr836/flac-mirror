@@ -1,4 +1,4 @@
-// Package transcode shells out to ffmpeg to convert FLAC files to MP3.
+// Package transcode shells out to ffmpeg to transcode FLAC tracks.
 package transcode
 
 import (
@@ -9,26 +9,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 )
 
-// ToMP3 transcodes srcFlac to destMp3 at the given CBR bitrate (e.g.
-// "320k"), creating destMp3's parent directory if needed. Source tags are
-// preserved via ffmpeg's metadata copy.
-func ToMP3(ctx context.Context, srcFlac, destMp3, bitrate string) error {
-	if err := os.MkdirAll(filepath.Dir(destMp3), 0o755); err != nil {
+// Track transcodes the FLAC track src to dest in the given output format
+// and CBR bitrate (e.g. "320k"), creating dest's parent directory if needed.
+// Source tags are preserved via ffmpeg's metadata copy. format must be one
+// that transcodes.
+func Track(ctx context.Context, src, dest string, format outputformat.Format, bitrate string) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("creating destination directory: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	args := []string{
 		"-y",
-		"-i", srcFlac,
+		"-i", src,
 		"-map_metadata", "0",
 		"-vn",
-		"-codec:a", "libmp3lame",
-		"-b:a", bitrate,
-		"-id3v2_version", "3",
-		destMp3,
-	)
+	}
+	args = append(args, format.FFmpegArgs(bitrate)...)
+	args = append(args, dest)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -36,8 +38,8 @@ func ToMP3(ctx context.Context, srcFlac, destMp3, bitrate string) error {
 	if err := cmd.Run(); err != nil {
 		// Don't leave a partial/empty file behind: it would otherwise be
 		// treated as up to date and never retried on the next run.
-		os.Remove(destMp3)
-		return fmt.Errorf("ffmpeg failed on %s: %w (%s)", srcFlac, err, summarize(stderr.String()))
+		os.Remove(dest)
+		return fmt.Errorf("ffmpeg failed on %s: %w (%s)", src, err, summarize(stderr.String()))
 	}
 	return nil
 }

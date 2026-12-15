@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/randusr836/flac-mirror/internal/engine"
+	"github.com/randusr836/flac-mirror/internal/library"
 )
 
 var (
@@ -46,8 +47,12 @@ type Model struct {
 	doneTranscode, doneCopy, doneDelete    int
 	skipped                                int
 
-	inProgress  map[string]time.Time
-	transcodeDs []time.Duration
+	// Tracks that are copied rather than transcoded. They count as copies
+	// above too; they're told apart only because the ETA is based on tracks.
+	totalTrackCopy, doneTrackCopy int
+
+	inProgress map[string]time.Time
+	trackDs    []time.Duration
 
 	errs []string
 
@@ -122,6 +127,11 @@ func (m *Model) apply(ev engine.Event) {
 	case engine.EventPlanReady:
 		m.totalTranscode = len(ev.Plan.ToTranscode)
 		m.totalCopy = len(ev.Plan.ToCopy)
+		for _, item := range ev.Plan.ToCopy {
+			if item.Kind == library.KindTrackCopy {
+				m.totalTrackCopy++
+			}
+		}
 		m.totalDelete = len(ev.Plan.ToDelete)
 		m.skipped = len(ev.Plan.UpToDate)
 		m.startTime = time.Now()
@@ -134,10 +144,14 @@ func (m *Model) apply(ev engine.Event) {
 		if ev.Err != nil {
 			m.errs = append(m.errs, fmt.Sprintf("%s: %v", ev.Item.RelPath, ev.Err))
 		}
-		switch ev.Item.Kind.String() {
-		case "transcode":
+		switch ev.Item.Kind {
+		case library.KindTranscode:
 			m.doneTranscode++
-			m.transcodeDs = append(m.transcodeDs, ev.Duration)
+			m.trackDs = append(m.trackDs, ev.Duration)
+		case library.KindTrackCopy:
+			m.doneCopy++
+			m.doneTrackCopy++
+			m.trackDs = append(m.trackDs, ev.Duration)
 		default:
 			m.doneCopy++
 		}
@@ -155,18 +169,18 @@ func (m Model) doneAll() int { return m.doneTranscode + m.doneCopy + m.doneDelet
 func (m Model) ErrCount() int { return len(m.errs) }
 
 func (m Model) eta() string {
-	remaining := m.totalTranscode - m.doneTranscode
+	remaining := m.totalTranscode + m.totalTrackCopy - m.doneTranscode - m.doneTrackCopy
 	if remaining <= 0 {
 		return "0s"
 	}
-	if len(m.transcodeDs) == 0 {
+	if len(m.trackDs) == 0 {
 		return "calculating..."
 	}
 	var sum time.Duration
-	for _, d := range m.transcodeDs {
+	for _, d := range m.trackDs {
 		sum += d
 	}
-	avg := sum / time.Duration(len(m.transcodeDs))
+	avg := sum / time.Duration(len(m.trackDs))
 	workers := m.workers
 	if workers < 1 {
 		workers = 1

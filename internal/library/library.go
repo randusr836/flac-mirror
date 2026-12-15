@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 	"github.com/randusr836/flac-mirror/internal/safename"
 )
 
@@ -17,10 +18,13 @@ import (
 type Kind int
 
 const (
-	// KindTranscode is a .flac source that becomes a .mp3 on the destination.
+	// KindTranscode is a track that is transcoded to the output format.
 	KindTranscode Kind = iota
-	// KindPlaylist is a .m3u/.m3u8 playlist, copied with .flac references
-	// inside it rewritten to .mp3.
+	// KindTrackCopy is a track that is copied byte-for-byte, because the
+	// output format is the one it already has.
+	KindTrackCopy
+	// KindPlaylist is a .m3u/.m3u8 playlist, copied with the tracks
+	// listed in it rewritten to their names on the destination.
 	KindPlaylist
 	// KindCoverArt is a cover-image file, copied byte-for-byte.
 	KindCoverArt
@@ -30,6 +34,8 @@ func (k Kind) String() string {
 	switch k {
 	case KindTranscode:
 		return "transcode"
+	case KindTrackCopy:
+		return "track copy"
 	case KindPlaylist:
 		return "playlist"
 	case KindCoverArt:
@@ -76,10 +82,6 @@ func isPlaylist(name string) bool {
 	return ext == ".m3u" || ext == ".m3u8"
 }
 
-func isFlac(name string) bool {
-	return strings.ToLower(filepath.Ext(name)) == ".flac"
-}
-
 // isAppleDouble reports whether name is a macOS AppleDouble sidecar file
 // (e.g. "._Track.flac") — metadata macOS writes alongside real files on
 // non-native filesystems (exFAT/FAT32 SD cards, network shares). These
@@ -90,10 +92,10 @@ func isAppleDouble(name string) bool {
 }
 
 // Scan walks sourceRoot and returns every FLAC, playlist and cover-art file
-// found, mapped to its destination-relative path and kind. If safeNames is
-// set, every destination path component is rewritten with safename so
+// found, mapped to its destination-relative path and kind. Tracks are named
+// and either transcoded or copied according to format. If safeNames is set, every destination path component is rewritten with safename so
 // players with limited filename support (e.g. car stereos) can read it.
-func Scan(sourceRoot, destRoot string, safeNames bool) ([]Item, error) {
+func Scan(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) ([]Item, error) {
 	var items []Item
 	// Destination paths claimed so far, lower-cased because FAT/exFAT
 	// cards are case-insensitive. Used to keep two sources that clean up
@@ -112,11 +114,13 @@ func Scan(sourceRoot, destRoot string, safeNames bool) ([]Item, error) {
 		}
 
 		var kind Kind
-		var destRel string
 
 		switch {
-		case isFlac(name):
-			kind = KindTranscode
+		case outputformat.IsTrack(name):
+			kind = KindTrackCopy
+			if format.Transcodes() {
+				kind = KindTranscode
+			}
 		case isPlaylist(name):
 			kind = KindPlaylist
 		case isCoverArt(name):
@@ -130,11 +134,7 @@ func Scan(sourceRoot, destRoot string, safeNames bool) ([]Item, error) {
 			return fmt.Errorf("computing relative path for %s: %w", path, err)
 		}
 
-		if kind == KindTranscode {
-			destRel = relPath[:len(relPath)-len(filepath.Ext(relPath))] + ".mp3"
-		} else {
-			destRel = relPath
-		}
+		destRel := format.TrackName(relPath) // leaves non-tracks alone
 		if safeNames {
 			destRel = safename.Path(destRel)
 		}

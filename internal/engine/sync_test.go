@@ -1,0 +1,218 @@
+package engine
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/randusr836/flac-mirror/internal/library"
+	"github.com/randusr836/flac-mirror/internal/outputformat"
+)
+
+// These tests build a plan from a real Source library, run it, and check
+// what ends up on the Destination.
+
+// runSync plans and runs one sync, failing the test on any job error.
+func runSync(t *testing.T, src, dest string, format outputformat.Format, safeNames bool) library.Plan {
+	t.Helper()
+	plan, err := library.Build(src, dest, format, safeNames)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	events := make(chan Event)
+	go Run(ctx, plan, Options{Workers: 2, Bitrate: "320k", DestRoot: dest, OutputFormat: format, SafeNames: safeNames}, events)
+	for _, ev := range collect(events) {
+		if ev.Err != nil {
+			t.Errorf("job failed for %s: %v", ev.Item.RelPath, ev.Err)
+		}
+	}
+	return plan
+}
+
+// tree returns the contents of every file under root by slash-separated
+// relative path. Directories left empty are included with a trailing slash.
+func tree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || path == root {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			entries, err := os.ReadDir(path)
+			if err == nil && len(entries) == 0 {
+				got[rel+"/"] = ""
+			}
+			return err
+		}
+		b, err := os.ReadFile(path)
+		got[rel] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func assertTree(t *testing.T, root string, want map[string]string) {
+	t.Helper()
+	if got := tree(t, root); !reflect.DeepEqual(got, want) {
+		t.Errorf("destination = %q\nwant %q", got, want)
+	}
+}
+
+func assertNothingToDo(t *testing.T, plan library.Plan) {
+	t.Helper()
+	if n := len(plan.ToTranscode) + len(plan.ToCopy) + len(plan.ToDelete); n != 0 {
+		t.Errorf("expected nothing to do, got plan %+v", plan)
+	}
+}
+
+func setModTime(t *testing.T, path string, when time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, when, when); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncFLACCopiesTracksUnchanged(t *testing.T) {
+	src, dest := t.TempDir(), filepath.Join(t.TempDir(), "new")
+	files := map[string]string{
+		"Artist/Album/01 Don't.flac": "track one \x00\xff",
+		"Artist/Album/02 Loud.FLAC":  "track two",
+		"Artist/Album/Album.m3u":     "#EXTM3U\n01 Don't.flac\n02 Loud.FLAC\n",
+		"Artist/Album/cover.jpg":     "jpg",
+	}
+	for rel, content := range files {
+		mustWriteFile(t, filepath.Join(src, rel), content)
+	}
+
+	plan := runSync(t, src, dest, outputformat.FLAC, false)
+	if len(plan.ToTranscode) != 0 || len(plan.ToCopy) != 4 {
+		t.Errorf("planned %d to transcode, %d to copy; want 0 and 4", len(plan.ToTranscode), len(plan.ToCopy))
+	}
+	assertTree(t, dest, files)
+}
+
+func TestSyncFLACSafeNames(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "Beyoncé", "01 Don't.flac"), "track")
+	mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "Beyoncé/01 Don't.flac\n")
+
+	runSync(t, src, dest, outputformat.FLAC, true)
+	assertTree(t, dest, map[string]string{
+		"Beyonce/01 Dont.flac": "track",
+		"Mix.m3u":              "Beyonce/01 Dont.flac\n",
+	})
+}
+
+func TestSyncFLACIncremental(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	one, two := filepath.Join(src, "A", "1.flac"), filepath.Join(src, "B", "2.flac")
+	mustWriteFile(t, one, "one")
+	mustWriteFile(t, two, "two")
+	mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "A/1.flac\nB/2.flac\n")
+
+	runSync(t, src, dest, outputformat.FLAC, false)
+	assertNothingToDo(t, runSync(t, src, dest, outputformat.FLAC, false))
+
+	// Only the changed Track is copied again.
+	mustWriteFile(t, one, "one, remastered")
+	setModTime(t, one, time.Now().Add(time.Hour))
+	plan := runSync(t, src, dest, outputformat.FLAC, false)
+	if len(plan.ToCopy) != 1 || plan.ToCopy[0].SourcePath != one {
+		t.Errorf("ToCopy = %+v, want just the changed Track", plan.ToCopy)
+	}
+
+	// A Track removed from the Source library goes, along with its folder.
+	if err := os.RemoveAll(filepath.Dir(two)); err != nil {
+		t.Fatal(err)
+	}
+	runSync(t, src, dest, outputformat.FLAC, false)
+	assertTree(t, dest, map[string]string{
+		"A/1.flac": "one, remastered",
+		"Mix.m3u":  "A/1.flac\nB/2.flac\n",
+	})
+}
+
+func TestSyncSwitchFromMP3ToFLAC(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "Artist", "1.flac"), "flac")
+	mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "Artist/1.flac\n")
+
+	// What an earlier mp3 sync left behind, newer than the Source library.
+	mustWriteFile(t, filepath.Join(dest, "Artist", "1.mp3"), "mp3")
+	mustWriteFile(t, filepath.Join(dest, "Removed", "2.mp3"), "mp3")
+	mustWriteFile(t, filepath.Join(dest, "Mix.m3u"), "Artist/1.mp3\n")
+
+	runSync(t, src, dest, outputformat.FLAC, false)
+	assertTree(t, dest, map[string]string{
+		"Artist/1.flac": "flac",
+		"Mix.m3u":       "Artist/1.flac\n",
+	})
+	assertNothingToDo(t, runSync(t, src, dest, outputformat.FLAC, false))
+}
+
+func TestSyncMP3(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not on PATH, skipping integration test")
+	}
+
+	src, dest := t.TempDir(), t.TempDir()
+	track := filepath.Join(src, "Artist", "01 Don't.flac")
+	mustWriteFile(t, filepath.Join(src, "Artist", "cover.jpg"), "jpg")
+	mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "Artist/01 Don't.flac\n")
+	gen := exec.Command("ffmpeg", "-y", "-loglevel", "error",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=1", track)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("generating test flac: %v\n%s", err, out)
+	}
+
+	// assertMP3 checks for the one Track as a real MP3, and nothing extra.
+	assertMP3 := func(trackName, entry string) {
+		t.Helper()
+		got := tree(t, dest)
+		mp3 := got[trackName]
+		if !strings.HasPrefix(mp3, "ID3") {
+			t.Errorf("%s is missing or not an MP3", trackName)
+		}
+		assertTree(t, dest, map[string]string{
+			trackName:          mp3,
+			"Artist/cover.jpg": "jpg",
+			"Mix.m3u":          entry + "\n",
+		})
+	}
+
+	// Start from a flac Destination, so this also covers switching back.
+	runSync(t, src, dest, outputformat.FLAC, false)
+
+	plan := runSync(t, src, dest, outputformat.MP3, false)
+	if len(plan.ToTranscode) != 1 {
+		t.Errorf("ToTranscode = %+v, want the one Track", plan.ToTranscode)
+	}
+	assertMP3("Artist/01 Don't.mp3", "Artist/01 Don't.mp3")
+	assertNothingToDo(t, runSync(t, src, dest, outputformat.MP3, false))
+
+	setModTime(t, track, time.Now().Add(time.Hour))
+	if plan := runSync(t, src, dest, outputformat.MP3, false); len(plan.ToTranscode) != 1 || len(plan.ToCopy) != 0 {
+		t.Errorf("plan = %+v, want just the changed Track", plan)
+	}
+	setModTime(t, track, time.Now().Add(-time.Hour))
+
+	runSync(t, src, dest, outputformat.MP3, true)
+	assertMP3("Artist/01 Dont.mp3", "Artist/01 Dont.mp3")
+}

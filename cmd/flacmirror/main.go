@@ -1,16 +1,16 @@
 // Command flacmirror mirrors a FLAC music library onto a destination
-// (e.g. an SD card) as 320kbps MP3s, transcoding in parallel across CPU
-// cores and keeping the destination an exact mirror of the source.
+// (e.g. an SD card), as MP3s by default or as unchanged FLACs, working in
+// parallel and keeping the destination an exact mirror of the source.
 package main
 
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
-	"runtime"
 	"runtime/debug"
 	"syscall"
 
@@ -44,43 +44,34 @@ func main() {
 }
 
 func run() error {
-	workers := flag.Int("j", runtime.NumCPU(), "number of parallel transcode workers")
-	bitrate := flag.String("bitrate", "320k", "MP3 CBR bitrate")
-	dryRun := flag.Bool("dry-run", false, "show what would change without touching any files")
-	yes := flag.Bool("y", false, "skip the confirmation prompt")
-	safeNames := flag.Bool("safe-names", false, "rewrite file/folder names on the destination to plain ASCII, for players (e.g. basic car stereos) that skip tracks with apostrophes, accents etc. in their names")
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <source-dir> <dest-dir>\n\n", os.Args[0])
-		fmt.Fprintln(os.Stderr, "Mirrors a FLAC library at <source-dir> onto <dest-dir> as 320kbps MP3s,")
-		fmt.Fprintln(os.Stderr, "deleting anything on <dest-dir> with no corresponding source file.")
-		fmt.Fprintln(os.Stderr, "\nFlags:")
-		flag.PrintDefaults()
+	opts, err := parseOptions(os.Args[1:], os.Stderr)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return nil
+	case errors.Is(err, errUsage):
+		os.Exit(2)
+	case err != nil:
+		return err
 	}
-	flag.Parse()
 
-	if *showVersion {
+	if opts.showVersion {
 		fmt.Println("flacmirror " + version)
 		return nil
 	}
 
-	if flag.NArg() != 2 {
-		flag.Usage()
-		os.Exit(2)
-	}
-	source, dest := flag.Arg(0), flag.Arg(1)
-
-	if err := ffmpegutil.Check(); err != nil {
-		fmt.Fprintln(os.Stderr, ffmpegutil.InstallInstructions())
-		return err
+	if opts.needsFFmpeg() {
+		if err := ffmpegutil.Check(); err != nil {
+			fmt.Fprintln(os.Stderr, ffmpegutil.InstallInstructions())
+			return err
+		}
 	}
 
-	if info, err := os.Stat(source); err != nil || !info.IsDir() {
-		return fmt.Errorf("source %q is not a directory", source)
+	if info, err := os.Stat(opts.source); err != nil || !info.IsDir() {
+		return fmt.Errorf("source %q is not a directory", opts.source)
 	}
 
 	fmt.Println("Scanning library...")
-	plan, err := library.Build(source, dest, *safeNames)
+	plan, err := library.Build(opts.source, opts.dest, opts.outputFormat, opts.safeNames)
 	if err != nil {
 		return fmt.Errorf("building plan: %w", err)
 	}
@@ -92,17 +83,17 @@ func run() error {
 		return nil
 	}
 
-	if *dryRun {
+	if opts.dryRun {
 		fmt.Println("\nDry run, no files were changed.")
 		return nil
 	}
 
-	if err := library.CheckWritable(dest); err != nil {
+	if err := library.CheckWritable(opts.dest); err != nil {
 		return err
 	}
 
-	if !*yes && len(plan.ToDelete) > 0 {
-		if !confirm(fmt.Sprintf("This will permanently delete %d file(s) from %s. Continue? [y/N] ", len(plan.ToDelete), dest)) {
+	if !opts.yes && len(plan.ToDelete) > 0 {
+		if !confirm(fmt.Sprintf("This will permanently delete %d file(s) from %s. Continue? [y/N] ", len(plan.ToDelete), opts.dest)) {
 			fmt.Println("Aborted.")
 			return nil
 		}
@@ -112,13 +103,17 @@ func run() error {
 	defer cancel()
 
 	events := make(chan engine.Event)
-	opts := engine.Options{Workers: *workers, Bitrate: *bitrate, DestRoot: dest, SafeNames: *safeNames}
-
-	go engine.Run(ctx, plan, opts, events)
+	go engine.Run(ctx, plan, engine.Options{
+		Workers:      opts.workers,
+		Bitrate:      opts.bitrate,
+		DestRoot:     opts.dest,
+		OutputFormat: opts.outputFormat,
+		SafeNames:    opts.safeNames,
+	}, events)
 
 	var errCount int
 	if isatty.IsTerminal(os.Stdout.Fd()) {
-		errCount, err = runWithTUI(events, cancel, *workers)
+		errCount, err = runWithTUI(events, cancel, opts.workers)
 		if err != nil {
 			return err
 		}

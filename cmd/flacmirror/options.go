@@ -1,0 +1,86 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+
+	"github.com/randusr836/flac-mirror/internal/outputformat"
+)
+
+// errUsage is returned by parseOptions when the command line is malformed
+// and the problem has already been explained along with the usage text.
+var errUsage = errors.New("invalid usage")
+
+// options is the validated command line.
+type options struct {
+	source, dest string
+	outputFormat outputformat.Format
+	bitrate      string
+	workers      int
+	safeNames    bool
+	dryRun       bool
+	yes          bool
+	showVersion  bool // if set, nothing else is validated
+}
+
+// needsFFmpeg reports whether running with these options requires ffmpeg.
+func (o options) needsFFmpeg() bool { return o.outputFormat.Transcodes() }
+
+// parseOptions parses and validates args (without the program name). Usage
+// text is written to output. The error is flag.ErrHelp if help was asked
+// for, or errUsage if the problem has already been written to output.
+func parseOptions(args []string, output io.Writer) (options, error) {
+	var opts options
+	var formatName string
+
+	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	fs.SetOutput(output)
+	fs.IntVar(&opts.workers, "j", runtime.NumCPU(), "number of files to process in parallel")
+	fs.StringVar(&formatName, "output-format", outputformat.MP3.String(),
+		"what every track becomes on the destination: "+strings.Join(outputformat.Names(), " or ")+" (flac copies tracks unchanged and doesn't need ffmpeg)")
+	fs.StringVar(&opts.bitrate, "bitrate", "320k", "CBR bitrate when transcoding to MP3")
+	fs.BoolVar(&opts.dryRun, "dry-run", false, "show what would change without touching any files")
+	fs.BoolVar(&opts.yes, "y", false, "skip the confirmation prompt")
+	fs.BoolVar(&opts.safeNames, "safe-names", false, "rewrite file/folder names on the destination to plain ASCII, for players (e.g. basic car stereos) that skip tracks with apostrophes, accents etc. in their names")
+	fs.BoolVar(&opts.showVersion, "version", false, "print the version and exit")
+	fs.Usage = func() {
+		fmt.Fprintf(output, "Usage: %s [flags] <source-dir> <dest-dir>\n\n", fs.Name())
+		fmt.Fprintln(output, "Mirrors a FLAC library at <source-dir> onto <dest-dir>, as MP3s by default")
+		fmt.Fprintln(output, "or as unchanged FLACs with -output-format flac, deleting anything on")
+		fmt.Fprintln(output, "<dest-dir> with no corresponding source file.")
+		fmt.Fprintln(output, "\nFlags:")
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return options{}, err
+		}
+		return options{}, errUsage // the flag package has printed the details
+	}
+	if opts.showVersion {
+		return opts, nil
+	}
+
+	var err error
+	if opts.outputFormat, err = outputformat.Parse(formatName); err != nil {
+		return options{}, err
+	}
+	bitrateSet := false
+	fs.Visit(func(f *flag.Flag) { bitrateSet = bitrateSet || f.Name == "bitrate" })
+	if bitrateSet && !opts.outputFormat.Transcodes() {
+		return options{}, fmt.Errorf("-bitrate only applies when transcoding, but with -output-format %s tracks are copied unchanged", opts.outputFormat)
+	}
+
+	if fs.NArg() != 2 {
+		fs.Usage()
+		return options{}, errUsage
+	}
+	opts.source, opts.dest = fs.Arg(0), fs.Arg(1)
+	return opts, nil
+}

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 )
 
 func TestPlain(t *testing.T) {
@@ -46,7 +48,7 @@ func TestPlaylist(t *testing.T) {
 	}
 
 	dest := filepath.Join(t.TempDir(), "Album.m3u")
-	if err := Playlist(src, dest, false); err != nil {
+	if err := Playlist(src, dest, outputformat.MP3, false); err != nil {
 		t.Fatalf("Playlist: %v", err)
 	}
 
@@ -68,7 +70,7 @@ func TestPlaylist(t *testing.T) {
 
 func TestPlaylistMissingSource(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "Album.m3u")
-	if err := Playlist(filepath.Join(t.TempDir(), "does-not-exist.m3u"), dest, false); err == nil {
+	if err := Playlist(filepath.Join(t.TempDir(), "does-not-exist.m3u"), dest, outputformat.MP3, false); err == nil {
 		t.Fatal("expected error for missing source, got nil")
 	}
 }
@@ -84,7 +86,7 @@ func TestPlaylistSafeNames(t *testing.T) {
 	}
 
 	dest := filepath.Join(t.TempDir(), "Mix.m3u")
-	if err := Playlist(src, dest, true); err != nil {
+	if err := Playlist(src, dest, outputformat.MP3, true); err != nil {
 		t.Fatalf("Playlist: %v", err)
 	}
 	got, err := os.ReadFile(dest)
@@ -98,5 +100,31 @@ func TestPlaylistSafeNames(t *testing.T) {
 		"http://example.com/stream's.mp3\n" // URLs untouched
 	if string(got) != want {
 		t.Errorf("rewritten playlist = %q, want %q", got, want)
+	}
+}
+
+// An interrupted copy must never leave a truncated file under the real
+// name, where its fresh mtime would make it look up to date. A source that
+// opens but can't be read (a directory) stands in for the interruption.
+func TestPlainFailureKeepsExistingDest(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "track.flac")
+	if err := os.WriteFile(dest, []byte("previous copy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Plain(t.TempDir(), dest); err == nil {
+		t.Fatal("expected error for unreadable source, got nil")
+	}
+
+	if got, err := os.ReadFile(dest); err != nil || string(got) != "previous copy" {
+		t.Errorf("dest = %q, err = %v; want the previous copy untouched", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("leftover files after a failed copy: %v", entries)
 	}
 }

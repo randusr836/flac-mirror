@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 )
 
 // Plan is the full set of work needed to bring destRoot in line with
@@ -14,16 +15,16 @@ import (
 // and which files on the destination are orphaned and should be deleted.
 type Plan struct {
 	ToTranscode []Item
-	ToCopy      []Item // playlists + cover art
+	ToCopy      []Item // playlists + cover art, and tracks if the output format copies them
 	UpToDate    []Item
 	ToDelete    []string // absolute paths under destRoot with no matching source item
 }
 
 // Build scans sourceRoot, compares it against the current state of
-// destRoot, and returns the resulting Plan. safeNames is passed through to
-// Scan.
-func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
-	items, err := Scan(sourceRoot, destRoot, safeNames)
+// destRoot, and returns the resulting Plan. format and safeNames are passed
+// through to Scan.
+func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) (Plan, error) {
+	items, err := Scan(sourceRoot, destRoot, format, safeNames)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -39,9 +40,9 @@ func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
 			// Playlists are cheap to regenerate, and their content depends
 			// on how the tracks they list are named on the destination,
 			// which can change without the playlist itself changing (e.g.
-			// when filename cleanup is turned on). So compare what would be
+			// when the output format changes or filename cleanup is turned on). So compare what would be
 			// written against what's there rather than trusting mtimes.
-			stale, err = playlistNeedsWork(item, safeNames)
+			stale, err = playlistNeedsWork(item, format, safeNames)
 		} else {
 			stale, err = NeedsWork(item)
 		}
@@ -70,8 +71,8 @@ func Build(sourceRoot, destRoot string, safeNames bool) (Plan, error) {
 
 // playlistNeedsWork reports whether item's destination playlist is missing
 // or differs from what copyfile.RenderPlaylist would produce now.
-func playlistNeedsWork(item Item, safeNames bool) (bool, error) {
-	want, err := copyfile.RenderPlaylist(item.SourcePath, safeNames)
+func playlistNeedsWork(item Item, format outputformat.Format, safeNames bool) (bool, error) {
+	want, err := copyfile.RenderPlaylist(item.SourcePath, format, safeNames)
 	if err != nil {
 		return false, err
 	}

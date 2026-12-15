@@ -10,6 +10,7 @@ import (
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
 	"github.com/randusr836/flac-mirror/internal/library"
+	"github.com/randusr836/flac-mirror/internal/outputformat"
 	"github.com/randusr836/flac-mirror/internal/transcode"
 )
 
@@ -36,10 +37,14 @@ type Event struct {
 
 // Options controls how Run executes a Plan.
 type Options struct {
-	Workers   int
-	Bitrate   string
-	DestRoot  string
-	SafeNames bool // rewrite playlist entries to match safename'd files
+	Workers  int
+	Bitrate  string // when transcoding
+	DestRoot string
+
+	// OutputFormat and SafeNames must match what plan was built with, so
+	// that playlist entries match the names of the files they list.
+	OutputFormat outputformat.Format
+	SafeNames    bool
 }
 
 // Run executes every job in plan across Options.Workers goroutines and
@@ -115,10 +120,10 @@ func runOne(ctx context.Context, item library.Item, opts Options, events chan<- 
 	var err error
 	switch item.Kind {
 	case library.KindTranscode:
-		err = transcode.ToMP3(ctx, item.SourcePath, item.DestPath, opts.Bitrate)
+		err = transcode.Track(ctx, item.SourcePath, item.DestPath, opts.OutputFormat, opts.Bitrate)
 	case library.KindPlaylist:
-		err = copyfile.Playlist(item.SourcePath, item.DestPath, opts.SafeNames)
-	case library.KindCoverArt:
+		err = copyfile.Playlist(item.SourcePath, item.DestPath, opts.OutputFormat, opts.SafeNames)
+	case library.KindTrackCopy, library.KindCoverArt:
 		err = copyfile.Plain(item.SourcePath, item.DestPath)
 	}
 

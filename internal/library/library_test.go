@@ -5,22 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-)
 
-func TestIsFlac(t *testing.T) {
-	cases := map[string]bool{
-		"Track.flac":   true,
-		"Track.FLAC":   true,
-		"Track.mp3":    false,
-		"Track":        false,
-		"._Track.flac": true, // extension check alone; AppleDouble filtering happens separately
-	}
-	for name, want := range cases {
-		if got := isFlac(name); got != want {
-			t.Errorf("isFlac(%q) = %v, want %v", name, got, want)
-		}
-	}
-}
+	"github.com/randusr836/flac-mirror/internal/outputformat"
+)
 
 func TestIsPlaylist(t *testing.T) {
 	cases := map[string]bool{
@@ -77,7 +64,7 @@ func TestScan(t *testing.T) {
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "._01 Track.flac"), "appledouble junk")
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "notes.txt"), "ignored")
 
-	items, err := Scan(src, dest, false)
+	items, err := Scan(src, dest, outputformat.MP3, false)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -174,7 +161,7 @@ func TestScanSafeNames(t *testing.T) {
 	mustWriteFile(t, filepath.Join(src, "Guns N' Roses", "Appetite", "01 Don't Cry.flac"), "a")
 	mustWriteFile(t, filepath.Join(src, "Guns N' Roses", "Appetite", "01 Dont Cry.flac"), "b")
 
-	items, err := Scan(src, dest, true)
+	items, err := Scan(src, dest, outputformat.MP3, true)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
