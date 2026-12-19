@@ -14,6 +14,8 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/term"
 	"github.com/mattn/go-isatty"
 
 	"github.com/randusr836/flac-mirror/internal/engine"
@@ -70,6 +72,10 @@ func run() error {
 		return fmt.Errorf("source %q is not a directory", opts.source)
 	}
 
+	stdoutIsTerminal := isatty.IsTerminal(os.Stdout.Fd())
+	width, _, _ := term.GetSize(os.Stdout.Fd())
+	printBanner(os.Stdout, stdoutIsTerminal, width, version, lipgloss.DefaultRenderer())
+
 	fmt.Println("Scanning library...")
 	plan, err := library.Build(opts.source, opts.dest, opts.outputFormat, opts.safeNames)
 	if err != nil {
@@ -121,7 +127,7 @@ func run() error {
 	}, events)
 
 	var errCount int
-	if isatty.IsTerminal(os.Stdout.Fd()) {
+	if stdoutIsTerminal {
 		errCount, err = runWithTUI(events, cancel, opts.workers)
 		if err != nil {
 			return err
