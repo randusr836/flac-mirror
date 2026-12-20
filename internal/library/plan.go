@@ -26,6 +26,10 @@ type Plan struct {
 	// the Source library, because they were renamed or deleted.
 	MissingAlbums []string
 
+	// MissingPlaylists are the Playlists of the Selection that aren't in
+	// the Source library.
+	MissingPlaylists []string
+
 	// Leftovers are temporary files left on the destination by copies that
 	// were interrupted. They're this tool's own, so unlike ToDelete they
 	// are removed without being reported or needing confirmation.
@@ -34,8 +38,8 @@ type Plan struct {
 
 // Build scans sourceRoot, compares it against the current state of
 // destRoot, and returns the resulting Plan. format and safeNames are passed
-// through to Scan. If sel is not nil, destRoot mirrors only the Albums it
-// chooses, rather than the whole of sourceRoot. It is an error for sourceRoot to be destRoot or inside
+// through to Scan. If sel is not nil, destRoot mirrors only the Albums and
+// Playlists it chooses, rather than the whole of sourceRoot. It is an error for sourceRoot to be destRoot or inside
 // it, since the source files would be deleted, or for a source without any
 // tracks to result in deletions.
 func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool, sel *profile.Selection) (Plan, error) {
@@ -56,7 +60,10 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 	// depend on other files' (see uniquePath), don't change with the
 	// Selection.
 	if sel != nil {
-		items, plan.MissingAlbums = selectItems(sourceRoot, items, sel.Albums)
+		items, plan.MissingAlbums, plan.MissingPlaylists, err = selectItems(sourceRoot, items, sel)
+		if err != nil {
+			return Plan{}, err
+		}
 	}
 
 	expected := make(map[string]bool, len(items)+1)
@@ -104,11 +111,11 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 		return Plan{}, fmt.Errorf("no FLAC tracks found in source %q, so every track on destination %q would be deleted: check that the source is the right folder and is mounted", sourceRoot, destRoot)
 	}
 
-	// Likewise when none of the chosen Albums is there: most likely the
-	// source isn't the library they were chosen from. Choosing nothing at
-	// all is a deliberate request to empty the Destination.
-	if sel != nil && len(sel.Albums) > 0 && !slices.ContainsFunc(items, isTrack) && len(plan.ToDelete) > 0 {
-		return Plan{}, fmt.Errorf("none of the chosen albums were found in source %q, so every track on destination %q would be deleted: check that the source is the right folder, or update the selection", sourceRoot, destRoot)
+	// Likewise when no Track chosen is there: most likely the source isn't
+	// the library it was chosen from. Choosing nothing at all is a
+	// deliberate request to empty the Destination.
+	if sel != nil && len(sel.Albums)+len(sel.Playlists) > 0 && !slices.ContainsFunc(items, isTrack) && len(plan.ToDelete) > 0 {
+		return Plan{}, fmt.Errorf("nothing chosen was found in source %q, so every track on destination %q would be deleted: check that the source is the right folder, or update the selection", sourceRoot, destRoot)
 	}
 
 	return plan, nil

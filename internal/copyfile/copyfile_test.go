@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -157,5 +158,20 @@ func TestPlainLongName(t *testing.T) {
 	}
 	if err := Plain(context.Background(), src, filepath.Join(t.TempDir(), name)); err != nil {
 		t.Errorf("Plain: %v", err)
+	}
+}
+
+func TestPlaylistEntries(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "mix.m3u8")
+	content := "\ufeffA/1.flac\n#EXTINF:1,Two\n  ..\\B\\2.flac  \n\nhttp://radio.example/stream\n/abs/3.flac\nC:\\Music\\4.flac\n"
+	if err := os.WriteFile(src, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := PlaylistEntries(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"A/1.flac", `..\B\2.flac`}; !reflect.DeepEqual(got, want) {
+		t.Errorf("PlaylistEntries = %q, want %q", got, want)
 	}
 }

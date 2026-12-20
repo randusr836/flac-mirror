@@ -367,7 +367,12 @@ func TestEmptySourceWithOnlyProfileIsNotAnError(t *testing.T) {
 // runSyncSelected is runSync with a Selection of Albums.
 func runSyncSelected(t *testing.T, src, dest string, albums ...string) library.Plan {
 	t.Helper()
-	sel := &profile.Selection{Albums: albums}
+	return runSyncSelection(t, src, dest, &profile.Selection{Albums: albums})
+}
+
+// runSyncSelection is runSync with a Selection.
+func runSyncSelection(t *testing.T, src, dest string, sel *profile.Selection) library.Plan {
+	t.Helper()
 	plan, err := library.Build(src, dest, outputformat.FLAC, false, sel)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -503,7 +508,7 @@ func TestSyncAllChosenAlbumsMissingIsRefused(t *testing.T) {
 	src, dest := selectionLibrary(t), t.TempDir()
 	runSyncSelected(t, src, dest, "A/One")
 	_, err := library.Build(src, dest, outputformat.FLAC, false, &profile.Selection{Albums: []string{"Elsewhere/One", "Elsewhere/Two"}})
-	if err == nil || !strings.Contains(err.Error(), "none of the chosen albums") {
+	if err == nil || !strings.Contains(err.Error(), "nothing chosen") {
 		t.Errorf("Build error = %v, want a refusal", err)
 	}
 }
@@ -548,4 +553,121 @@ func TestSyncCoverArtInSubfolder(t *testing.T) {
 		"PF/The Wall/CD1/1.flac":      "t1",
 		"PF/The Wall/Scans/cover.jpg": "scan",
 	})
+}
+
+// playlistLibrary is selectionLibrary plus a Playlist in a folder of its
+// own, listing Tracks relative to it.
+func playlistLibrary(t *testing.T) string {
+	t.Helper()
+	src := selectionLibrary(t)
+	mustWriteFile(t, filepath.Join(src, "Mixes", "Road.m3u"),
+		"#EXTM3U\n#EXTINF:1,Two\n../A/Two/2.flac\n..\\B\\Box\\CD1\\1.flac\n../Gone/3.flac\nhttp://radio.example/stream\n")
+	return src
+}
+
+func TestSyncChosenPlaylistBringsItsTracks(t *testing.T) {
+	src, dest := playlistLibrary(t), t.TempDir()
+	road, err := os.ReadFile(filepath.Join(src, "Mixes", "Road.m3u"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := runSyncSelection(t, src, dest, &profile.Selection{Playlists: []string{"Mixes/Road.m3u"}})
+	if len(plan.MissingPlaylists) != 0 {
+		t.Errorf("MissingPlaylists = %q, want none", plan.MissingPlaylists)
+	}
+	// Just the listed Tracks, not their Albums' other Tracks or cover art.
+	// A listed Track that isn't in the library, and the URL, are left alone.
+	assertTree(t, dest, map[string]string{
+		"Mixes/Road.m3u":   string(road),
+		"A/Two/2.flac":     "a2",
+		"B/Box/CD1/1.flac": "box1",
+	})
+}
+
+func TestSyncPlaylistTrackAlsoInChosenAlbum(t *testing.T) {
+	src, dest := playlistLibrary(t), t.TempDir()
+	plan := runSyncSelection(t, src, dest, &profile.Selection{
+		Albums:    []string{"A/Two"},
+		Playlists: []string{"Mixes/Road.m3u"},
+	})
+	if len(plan.ToCopy) != 3 { // the Playlist, A/Two/2.flac once, and the Box Track
+		t.Errorf("ToCopy has %d items, want 3: %+v", len(plan.ToCopy), plan.ToCopy)
+	}
+}
+
+func TestSyncUnchosenPlaylistsAreLeftOff(t *testing.T) {
+	src, dest := playlistLibrary(t), t.TempDir()
+	runSync(t, src, dest, outputformat.FLAC, false) // every Playlist, as there's no Selection
+	if _, err := os.Stat(filepath.Join(dest, "Mix.m3u")); err != nil {
+		t.Fatalf("without a Selection, Playlists should be copied: %v", err)
+	}
+	runSyncSelection(t, src, dest, &profile.Selection{Albums: []string{"A/One"}})
+	assertTree(t, dest, map[string]string{"A/One/1.flac": "a1", "A/One/cover.jpg": "a1 art"})
+}
+
+func TestSyncMissingPlaylist(t *testing.T) {
+	src, dest := playlistLibrary(t), t.TempDir()
+	plan := runSyncSelection(t, src, dest, &profile.Selection{
+		Albums:    []string{"A/One"},
+		Playlists: []string{"Mixes/Gone.m3u", "Mixes/Road.m3u"},
+	})
+	if want := []string{"Mixes/Gone.m3u"}; !reflect.DeepEqual(plan.MissingPlaylists, want) {
+		t.Errorf("MissingPlaylists = %q, want %q", plan.MissingPlaylists, want)
+	}
+}
+
+func TestSyncPlaylistMatchesCaseAndUnicode(t *testing.T) {
+	src, dest := playlistLibrary(t), t.TempDir()
+	plan := runSyncSelection(t, src, dest, &profile.Selection{Playlists: []string{"mixes/road.m3u"}})
+	if len(plan.MissingPlaylists) != 0 {
+		t.Errorf("MissingPlaylists = %q, want the Playlist found despite its case", plan.MissingPlaylists)
+	}
+}
+
+func TestSyncAllChosenPlaylistsMissingIsRefused(t *testing.T) {
+	src, dest := playlistLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, "A/One")
+	_, err := library.Build(src, dest, outputformat.FLAC, false, &profile.Selection{Playlists: []string{"Nope.m3u"}})
+	if err == nil || !strings.Contains(err.Error(), "nothing chosen") {
+		t.Errorf("Build error = %v, want a refusal", err)
+	}
+}
+
+func TestSyncChosenPlaylistWithoutTracksIsRefused(t *testing.T) {
+	// A Playlist found without any of its Tracks is no sign the source is
+	// right: the card would still lose every Track.
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "A", "One", "1.flac"), "a1")
+	runSyncSelected(t, src, dest, "A/One")
+	mustWriteFile(t, filepath.Join(src, "Mixes", "Road.m3u"), "../Elsewhere/1.flac\n")
+	_, err := library.Build(src, dest, outputformat.FLAC, false, &profile.Selection{
+		Albums: []string{"Gone/Album"}, Playlists: []string{"Mixes/Road.m3u"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "nothing chosen") {
+		t.Errorf("Build error = %v, want a refusal", err)
+	}
+}
+
+func TestSyncBackslashInFileName(t *testing.T) {
+	// A backslash is an ordinary character in names on macOS and Linux.
+	if filepath.Separator == '\\' {
+		t.Skip("backslash is the separator on Windows")
+	}
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "Artist", `Live\Studio.flac`), "ls")
+	plan := runSyncSelected(t, src, dest, "Artist")
+	if len(plan.MissingAlbums) != 0 || len(plan.ToCopy) != 1 {
+		t.Errorf("MissingAlbums %q, ToCopy %d; want the Track in Album \"Artist\"", plan.MissingAlbums, len(plan.ToCopy))
+	}
+}
+
+func TestSyncWindows1252Playlist(t *testing.T) {
+	// Plain .m3u files written on Windows are often not UTF-8.
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "Bj\u00f6rk", "Post", "1.flac"), "post")
+	mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "Bj\xf6rk\\Post\\1.flac\n") // ö as one CP1252 byte
+	runSyncSelection(t, src, dest, &profile.Selection{Playlists: []string{"Mix.m3u"}})
+	if _, err := os.Stat(filepath.Join(dest, "Bj\u00f6rk", "Post", "1.flac")); err != nil {
+		t.Errorf("the Track the Playlist lists wasn't copied: %v", err)
+	}
 }

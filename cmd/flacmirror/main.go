@@ -62,12 +62,6 @@ func run() error {
 		return nil
 	}
 
-	if sel := opts.saved.Selection; sel != nil && len(sel.Playlists) > 0 {
-		// Until Playlists in a Selection are applied (#42), they would be
-		// left off the destination without a word.
-		return fmt.Errorf("the selection in %s chooses playlists, which this version of flacmirror doesn't support yet: remove them to sync the chosen albums", profile.Path(opts.dest))
-	}
-
 	if opts.needsFFmpeg() {
 		if err := ffmpegutil.Check(); err != nil {
 			fmt.Fprintln(os.Stderr, ffmpegutil.InstallInstructions())
@@ -89,7 +83,7 @@ func run() error {
 		return fmt.Errorf("building plan: %w", err)
 	}
 
-	printMissingAlbums(plan.MissingAlbums, opts.dest)
+	printMissing(plan, opts.dest)
 	printSummary(plan)
 
 	if len(plan.ToTranscode)+len(plan.ToCopy)+len(plan.ToDelete) == 0 {
@@ -167,17 +161,21 @@ func run() error {
 	return nil
 }
 
-// printMissingAlbums warns about chosen Albums that are no longer in the
-// source. They stay in the selection, so that one renamed by mistake never
-// disappears from the destination unnoticed.
-func printMissingAlbums(missing []string, dest string) {
-	if len(missing) == 0 {
-		return
+// printMissing warns about chosen Albums and Playlists that are no longer
+// in the source. They stay in the selection, so that one renamed by mistake
+// never disappears from the destination unnoticed.
+func printMissing(plan library.Plan, dest string) {
+	warn := func(missing []string, what string) {
+		if len(missing) == 0 {
+			return
+		}
+		fmt.Printf("Warning: %d chosen %s(s) not found in the source, so not on the destination (renamed or deleted?). They stay chosen until removed from %s:\n", len(missing), what, profile.Path(dest))
+		for _, m := range missing {
+			fmt.Printf("  %s\n", m)
+		}
 	}
-	fmt.Printf("Warning: %d chosen album(s) not found in the source, so not on the destination (renamed or deleted?). They stay chosen until removed from %s:\n", len(missing), profile.Path(dest))
-	for _, album := range missing {
-		fmt.Printf("  %s\n", album)
-	}
+	warn(plan.MissingAlbums, "album")
+	warn(plan.MissingPlaylists, "playlist")
 }
 
 func printSummary(plan library.Plan) {
