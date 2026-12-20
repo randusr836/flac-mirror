@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/randusr836/flac-mirror/internal/copyfile"
+	"github.com/randusr836/flac-mirror/internal/profile"
 )
 
 // RootAlbum is the Album of Tracks directly at the Source library's root.
@@ -30,64 +33,118 @@ func AlbumOf(rel string) string {
 	return dir // path.Dir gives "." for the root
 }
 
-// albumKey is the form Albums are compared in: cleaned of stray slashes,
-// and Unicode-normalised, because macOS may give names decomposed (o and a
+// pathKey is the form Albums, Playlists and the Tracks Playlists list are
+// compared in: slash-separated and cleaned of stray slashes, and
+// Unicode-normalised, because macOS may give names decomposed (o and a
 // combining diaeresis) where a hand-edited Profile has them composed.
-func albumKey(album string) string {
-	return norm.NFC.String(path.Clean(filepath.ToSlash(album)))
+func pathKey(p string) string {
+	return norm.NFC.String(path.Clean(strings.ReplaceAll(p, "\\", "/")))
 }
 
-// selectItems returns the items that a Selection of Albums puts on the
-// Destination: the Tracks and cover art of the chosen Albums. It also
-// returns the chosen Albums that have no Tracks in the Source library, as
-// given in the Selection. Playlists aren't chosen here, so none are kept.
-func selectItems(sourceRoot string, items []Item, albums []string) (selected []Item, missing []string) {
-	keys := make([]string, len(items)) // each item's Album, as an albumKey
-	found := map[string]bool{}         // Albums with Tracks
-	byLower := map[string][]string{}   // found Albums by lower-cased key
+// keySet is a set of pathKeys that can also be looked up ignoring case.
+type keySet struct {
+	exact   map[string]bool
+	byLower map[string][]string
+}
+
+func newKeySet() keySet { return keySet{map[string]bool{}, map[string][]string{}} }
+
+func (s keySet) add(key string) {
+	if !s.exact[key] {
+		s.exact[key] = true
+		s.byLower[strings.ToLower(key)] = append(s.byLower[strings.ToLower(key)], key)
+	}
+}
+
+// find returns the key in s that p means. Source filesystems are often
+// case-insensitive, so a hand-edited path in the wrong case still finds
+// its file or folder, unless several differ from it only by case.
+func (s keySet) find(p string) (string, bool) {
+	key := pathKey(p)
+	if s.exact[key] {
+		return key, true
+	}
+	if matches := s.byLower[strings.ToLower(key)]; len(matches) == 1 {
+		return matches[0], true
+	}
+	return "", false
+}
+
+// selectItems returns the items that sel puts on the Destination: the
+// Tracks and cover art of its Albums, and its Playlists with the Tracks
+// they list. It also returns the Albums and Playlists of sel that aren't in
+// the Source library, as given in sel.
+func selectItems(sourceRoot string, items []Item, sel *profile.Selection) (selected []Item, missingAlbums, missingPlaylists []string, err error) {
+	rels := make([]string, len(items))   // each item's path, as a pathKey
+	albums := make([]string, len(items)) // each item's Album, as a pathKey
+	found := newKeySet()                 // Albums with Tracks
+	tracks := newKeySet()
+	playlists := newKeySet()
+	byRel := make(map[string]int, len(items))
 	for i, item := range items {
-		keys[i] = albumKey(AlbumOf(sourceRel(sourceRoot, item.SourcePath)))
-		if isTrack(item) && !found[keys[i]] {
-			found[keys[i]] = true
-			byLower[strings.ToLower(keys[i])] = append(byLower[strings.ToLower(keys[i])], keys[i])
+		rels[i] = pathKey(sourceRel(sourceRoot, item.SourcePath))
+		albums[i] = pathKey(AlbumOf(rels[i]))
+		byRel[rels[i]] = i
+		switch {
+		case isTrack(item):
+			found.add(albums[i])
+			tracks.add(rels[i])
+		case item.Kind == KindPlaylist:
+			playlists.add(rels[i])
 		}
 	}
 
-	chosen := make(map[string]bool, len(albums))
-	for _, album := range albums {
-		key := albumKey(album)
-		if !found[key] {
-			// Source filesystems are often case-insensitive, so a hand-edited
-			// Album in the wrong case still means that folder, unless several
-			// differ only by case.
-			if matches := byLower[strings.ToLower(key)]; len(matches) == 1 {
-				key = matches[0]
-			}
-		}
-		if found[key] {
-			chosen[key] = true
+	chosenAlbums := map[string]bool{}
+	for _, album := range sel.Albums {
+		if key, ok := found.find(album); ok {
+			chosenAlbums[key] = true
 		} else {
-			missing = append(missing, album)
+			missingAlbums = append(missingAlbums, album)
 		}
 	}
 
+	keep := make([]bool, len(items))
 	for i, item := range items {
 		switch {
 		case isTrack(item):
-			if chosen[keys[i]] {
-				selected = append(selected, item)
-			}
+			keep[i] = chosenAlbums[albums[i]]
 		case item.Kind == KindCoverArt:
 			// Cover art may be in a folder of its own, such as "Album/Scans",
 			// so it belongs to the nearest Album above it.
-			if album, ok := nearestAlbum(keys[i], found); ok && chosen[album] {
-				selected = append(selected, item)
+			album, ok := nearestAlbum(albums[i], found.exact)
+			keep[i] = ok && chosenAlbums[album]
+		}
+	}
+
+	for _, playlist := range sel.Playlists {
+		key, ok := playlists.find(playlist)
+		if !ok {
+			missingPlaylists = append(missingPlaylists, playlist)
+			continue
+		}
+		i := byRel[key]
+		keep[i] = true
+		entries, err := copyfile.PlaylistEntries(items[i].SourcePath)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, entry := range entries {
+			// Entries are relative to the Playlist's folder. Ones that aren't
+			// Tracks in the Source library are left alone, as on any player.
+			if track, ok := tracks.find(path.Join(path.Dir(key), pathKey(entry))); ok {
+				keep[byRel[track]] = true
 			}
 		}
 	}
 
-	slices.Sort(missing)
-	return selected, slices.Compact(missing)
+	for i, item := range items {
+		if keep[i] {
+			selected = append(selected, item)
+		}
+	}
+	slices.Sort(missingAlbums)
+	slices.Sort(missingPlaylists)
+	return selected, slices.Compact(missingAlbums), slices.Compact(missingPlaylists), nil
 }
 
 // nearestAlbum returns key, or the closest folder above it, that is one of

@@ -163,6 +163,33 @@ func RenderPlaylist(src string, format outputformat.Format, safeNames bool) ([]b
 	return buf.Bytes(), nil
 }
 
+// PlaylistEntries returns the relative file paths src (a .m3u/.m3u8 file)
+// lists, as written: relative to src's folder, with either kind of slash.
+// Comments, URLs and absolute paths are left out.
+func PlaylistEntries(src string) ([]string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", src, err)
+	}
+	defer in.Close()
+
+	var entries []string
+	scanner := bufio.NewScanner(in)
+	for first := true; scanner.Scan(); first = false {
+		entry := strings.TrimSpace(scanner.Text())
+		if first {
+			entry = strings.TrimPrefix(entry, "\ufeff") // byte order mark
+		}
+		if entry != "" && !strings.HasPrefix(entry, "#") && isRelativeEntry(entry) {
+			entries = append(entries, entry)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", src, err)
+	}
+	return entries, nil
+}
+
 // isRelativeEntry reports whether a playlist entry is a relative file path
 // (as opposed to a URL or an absolute Unix/Windows path).
 func isRelativeEntry(entry string) bool {
