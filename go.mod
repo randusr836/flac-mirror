@@ -11,7 +11,7 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.3.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/muesli/termenv v0.16.0
-	golang.org/x/sys v0.38.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 )
 
