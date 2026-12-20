@@ -9,6 +9,7 @@ import (
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
 	"github.com/randusr836/flac-mirror/internal/outputformat"
+	"github.com/randusr836/flac-mirror/internal/profile"
 )
 
 // Plan is the full set of work needed to bring destRoot in line with
@@ -42,7 +43,9 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 	}
 
 	var plan Plan
-	expected := make(map[string]bool, len(items))
+	expected := make(map[string]bool, len(items)+1)
+	// The Destination's own settings are never an orphan.
+	expected[profile.Path(destRoot)] = true
 	hasTracks := false
 
 	for _, item := range items {
