@@ -38,7 +38,7 @@ func TestBuildRefusesSourceInDestination(t *testing.T) {
 	for _, tc := range cases {
 		for _, format := range []outputformat.Format{outputformat.MP3, outputformat.FLAC} {
 			t.Run(tc.name+"/"+format.String(), func(t *testing.T) {
-				plan, err := Build(tc.source, tc.dest, format, false)
+				plan, err := Build(tc.source, tc.dest, format, false, nil)
 				if err == nil {
 					t.Fatalf("Build succeeded, planning to delete %v", plan.ToDelete)
 				}
@@ -51,7 +51,7 @@ func TestBuildRefusesSourceInDestination(t *testing.T) {
 
 	t.Run("relative paths", func(t *testing.T) {
 		t.Chdir(flac)
-		if _, err := Build(".", filepath.Join("..", ".."), outputformat.MP3, false); err == nil {
+		if _, err := Build(".", filepath.Join("..", ".."), outputformat.MP3, false, nil); err == nil {
 			t.Error("Build succeeded, want an error")
 		}
 	})
@@ -73,7 +73,7 @@ func TestBuildAllowsOtherLayouts(t *testing.T) {
 		"destination not created yet":  filepath.Join(root, "new"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			plan, err := Build(src, dest, outputformat.MP3, false)
+			plan, err := Build(src, dest, outputformat.MP3, false, nil)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}

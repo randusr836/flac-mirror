@@ -21,7 +21,7 @@ import (
 // runSync plans and runs one sync, failing the test on any job error.
 func runSync(t *testing.T, src, dest string, format outputformat.Format, safeNames bool) library.Plan {
 	t.Helper()
-	plan, err := library.Build(src, dest, format, safeNames)
+	plan, err := library.Build(src, dest, format, safeNames, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestSyncCleansUpInterruptedCopy(t *testing.T) {
 func TestRunCancelledIsNotAllDone(t *testing.T) {
 	src, dest := t.TempDir(), t.TempDir()
 	mustWriteFile(t, filepath.Join(src, "1.flac"), "track")
-	plan, err := library.Build(src, dest, outputformat.FLAC, false)
+	plan, err := library.Build(src, dest, outputformat.FLAC, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,193 @@ func TestEmptySourceWithOnlyProfileIsNotAnError(t *testing.T) {
 	if _, err := profile.Save(dest, profile.Profile{Source: src}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := library.Build(src, dest, outputformat.FLAC, false); err != nil {
+	if _, err := library.Build(src, dest, outputformat.FLAC, false, nil); err != nil {
 		t.Errorf("Build: %v", err)
 	}
+}
+
+// runSyncSelected is runSync with a Selection of Albums.
+func runSyncSelected(t *testing.T, src, dest string, albums ...string) library.Plan {
+	t.Helper()
+	sel := &profile.Selection{Albums: albums}
+	plan, err := library.Build(src, dest, outputformat.FLAC, false, sel)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	events := make(chan Event)
+	go Run(ctx, plan, Options{Workers: 2, DestRoot: dest, OutputFormat: outputformat.FLAC}, events)
+	for _, ev := range collect(events) {
+		if ev.Err != nil {
+			t.Errorf("job failed for %s: %v", ev.Item.RelPath, ev.Err)
+		}
+	}
+	return plan
+}
+
+// selectionLibrary writes a Source library with several layouts.
+func selectionLibrary(t *testing.T) string {
+	t.Helper()
+	src := t.TempDir()
+	for rel, content := range map[string]string{
+		"A/One/1.flac":        "a1",
+		"A/One/cover.jpg":     "a1 art",
+		"A/Two/2.flac":        "a2",
+		"B/Box/CD1/1.flac":    "box1",
+		"B/Box/CD2/2.flac":    "box2",
+		"B/Box/cover.jpg":     "box art",
+		"B/Box/CD2/front.png": "box2 art",
+		"Mix.m3u":             "A/One/1.flac\n",
+		"root.flac":           "root",
+	} {
+		mustWriteFile(t, filepath.Join(src, rel), content)
+	}
+	return src
+}
+
+func TestSyncSelectedAlbums(t *testing.T) {
+	src, dest := selectionLibrary(t), t.TempDir()
+	plan := runSyncSelected(t, src, dest, "A/One", "B/Box")
+	if len(plan.MissingAlbums) != 0 {
+		t.Errorf("MissingAlbums = %q, want none", plan.MissingAlbums)
+	}
+	// Only the chosen Albums' Tracks and cover art; no Playlists or other Albums.
+	assertTree(t, dest, map[string]string{
+		"A/One/1.flac":        "a1",
+		"A/One/cover.jpg":     "a1 art",
+		"B/Box/CD1/1.flac":    "box1",
+		"B/Box/CD2/2.flac":    "box2",
+		"B/Box/cover.jpg":     "box art",
+		"B/Box/CD2/front.png": "box2 art",
+	})
+	assertNothingToDo(t, runSyncSelected(t, src, dest, "A/One", "B/Box"))
+}
+
+func TestSyncRootAlbum(t *testing.T) {
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, library.RootAlbum)
+	assertTree(t, dest, map[string]string{"root.flac": "root"})
+}
+
+func TestSyncUntickedAlbumIsDeleted(t *testing.T) {
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, "A/One", "A/Two")
+	plan := runSyncSelected(t, src, dest, "A/One")
+	if len(plan.ToDelete) != 1 {
+		t.Errorf("ToDelete = %q, want just A/Two's Track", plan.ToDelete)
+	}
+	assertTree(t, dest, map[string]string{
+		"A/One/1.flac":    "a1",
+		"A/One/cover.jpg": "a1 art",
+	})
+}
+
+func TestSyncSelectionReplacesWholeMirror(t *testing.T) {
+	// A Destination first mirrored without a Selection keeps only the
+	// chosen Album once it has one.
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSync(t, src, dest, outputformat.FLAC, false)
+	runSyncSelected(t, src, dest, "A/Two")
+	assertTree(t, dest, map[string]string{"A/Two/2.flac": "a2"})
+}
+
+func TestSyncMissingAlbum(t *testing.T) {
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, "A/One", "A/Two")
+
+	// Renamed in the Source library: the old name is missing and its copy goes.
+	if err := os.Rename(filepath.Join(src, "A", "Two"), filepath.Join(src, "A", "Too")); err != nil {
+		t.Fatal(err)
+	}
+	plan := runSyncSelected(t, src, dest, "A/One", "A/Two", "Never/There")
+	if want := []string{"A/Two", "Never/There"}; !reflect.DeepEqual(plan.MissingAlbums, want) {
+		t.Errorf("MissingAlbums = %q, want %q", plan.MissingAlbums, want)
+	}
+	assertTree(t, dest, map[string]string{"A/One/1.flac": "a1", "A/One/cover.jpg": "a1 art"})
+}
+
+func TestSyncEmptySelection(t *testing.T) {
+	// Choosing nothing empties the Destination: not the empty-source guard's
+	// business, as the source has Tracks. The caller asks for confirmation.
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, "A/One")
+	plan := runSyncSelected(t, src, dest)
+	if len(plan.ToDelete) != 2 {
+		t.Errorf("ToDelete = %q, want both of A/One's files", plan.ToDelete)
+	}
+	assertTree(t, dest, map[string]string{})
+}
+
+func TestSyncSelectionMatchesUnicodeForms(t *testing.T) {
+	// macOS may hand back names decomposed (o + combining diaeresis) while a
+	// hand-edited Profile has them composed, or the other way round.
+	src, dest := t.TempDir(), t.TempDir()
+	decomposed := "Bjo\u0308rk"
+	mustWriteFile(t, filepath.Join(src, decomposed, "Post", "1.flac"), "post")
+	plan := runSyncSelected(t, src, dest, "Bj\u00f6rk/Post")
+	if len(plan.MissingAlbums) != 0 || len(plan.ToCopy) != 1 {
+		t.Errorf("MissingAlbums %q, ToCopy %d; want the Album found and copied", plan.MissingAlbums, len(plan.ToCopy))
+	}
+}
+
+func TestSyncSelectionToleratesSlashes(t *testing.T) {
+	// A hand-edited Profile may have a trailing slash.
+	src, dest := selectionLibrary(t), t.TempDir()
+	plan := runSyncSelected(t, src, dest, "A/Two/")
+	if len(plan.MissingAlbums) != 0 || len(plan.ToCopy) != 1 {
+		t.Errorf("MissingAlbums %q, ToCopy %d", plan.MissingAlbums, len(plan.ToCopy))
+	}
+}
+
+func TestSyncAllChosenAlbumsMissingIsRefused(t *testing.T) {
+	// Far more likely to be the wrong source than a wish to empty the card.
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, "A/One")
+	_, err := library.Build(src, dest, outputformat.FLAC, false, &profile.Selection{Albums: []string{"Elsewhere/One", "Elsewhere/Two"}})
+	if err == nil || !strings.Contains(err.Error(), "none of the chosen albums") {
+		t.Errorf("Build error = %v, want a refusal", err)
+	}
+}
+
+func TestSyncSelectionCaseFallback(t *testing.T) {
+	// A hand-edited Album in the wrong case still finds its folder...
+	src, dest := selectionLibrary(t), t.TempDir()
+	plan := runSyncSelected(t, src, dest, "a/one")
+	if len(plan.MissingAlbums) != 0 {
+		t.Errorf("MissingAlbums = %q, want none", plan.MissingAlbums)
+	}
+	assertTree(t, dest, map[string]string{"A/One/1.flac": "a1", "A/One/cover.jpg": "a1 art"})
+}
+
+func TestSyncSelectionExactCaseWins(t *testing.T) {
+	// ...but where folders differ only by case (as Linux allows), the exact
+	// one is meant.
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "X", "Album", "1.flac"), "upper")
+	if err := os.MkdirAll(filepath.Join(src, "X", "album"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(src, "X")); len(entries) != 2 {
+		t.Skip("case-insensitive filesystem")
+	}
+	mustWriteFile(t, filepath.Join(src, "X", "album", "1.flac"), "lower")
+	runSyncSelected(t, src, dest, "X/album")
+	// Only the exact Album's Track. It's named "1 (2)" because the two
+	// Tracks' paths differ only by case, which would collide on a
+	// case-insensitive card, and names don't depend on the Selection.
+	assertTree(t, dest, map[string]string{"X/album/1 (2).flac": "lower"})
+}
+
+func TestSyncCoverArtInSubfolder(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "PF", "The Wall", "CD1", "1.flac"), "t1")
+	mustWriteFile(t, filepath.Join(src, "PF", "The Wall", "Scans", "cover.jpg"), "scan")
+	mustWriteFile(t, filepath.Join(src, "PF", "Other", "1.flac"), "o1")
+	mustWriteFile(t, filepath.Join(src, "Art", "cover.jpg"), "belongs to no Album")
+	runSyncSelected(t, src, dest, "PF/The Wall")
+	assertTree(t, dest, map[string]string{
+		"PF/The Wall/CD1/1.flac":      "t1",
+		"PF/The Wall/Scans/cover.jpg": "scan",
+	})
 }

@@ -25,7 +25,7 @@ func flacFile(seconds, size int) string {
 
 func estimate(t *testing.T, src, dest string, format outputformat.Format, bitrate string) SpaceEstimate {
 	t.Helper()
-	plan, err := Build(src, dest, format, false)
+	plan, err := Build(src, dest, format, false, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestEstimateSpaceMP3(t *testing.T) {
 func TestEstimateSpaceWithPlentyFree(t *testing.T) {
 	src := t.TempDir()
 	mustWriteFile(t, filepath.Join(src, "1.flac"), flacFile(1, 90_000)) // a 40,000 byte MP3
-	plan, err := Build(src, t.TempDir(), outputformat.MP3, false)
+	plan, err := Build(src, t.TempDir(), outputformat.MP3, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

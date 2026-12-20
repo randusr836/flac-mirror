@@ -62,10 +62,10 @@ func run() error {
 		return nil
 	}
 
-	if opts.saved.Selection != nil {
-		// Until Selections are applied, syncing would fill the destination
-		// with the whole library instead.
-		return fmt.Errorf("the selection in %s isn't supported by this version of flacmirror yet: remove it to sync the whole library", profile.Path(opts.dest))
+	if sel := opts.saved.Selection; sel != nil && len(sel.Playlists) > 0 {
+		// Until Playlists in a Selection are applied (#42), they would be
+		// left off the destination without a word.
+		return fmt.Errorf("the selection in %s chooses playlists, which this version of flacmirror doesn't support yet: remove them to sync the chosen albums", profile.Path(opts.dest))
 	}
 
 	if opts.needsFFmpeg() {
@@ -84,11 +84,12 @@ func run() error {
 	printBanner(os.Stdout, stdoutIsTerminal, width, version, lipgloss.DefaultRenderer())
 
 	fmt.Println("Scanning library...")
-	plan, err := library.Build(opts.source, opts.dest, opts.outputFormat, opts.safeNames)
+	plan, err := library.Build(opts.source, opts.dest, opts.outputFormat, opts.safeNames, opts.saved.Selection)
 	if err != nil {
 		return fmt.Errorf("building plan: %w", err)
 	}
 
+	printMissingAlbums(plan.MissingAlbums, opts.dest)
 	printSummary(plan)
 
 	if len(plan.ToTranscode)+len(plan.ToCopy)+len(plan.ToDelete) == 0 {
@@ -164,6 +165,19 @@ func run() error {
 		return fmt.Errorf("%d file(s) failed", errCount)
 	}
 	return nil
+}
+
+// printMissingAlbums warns about chosen Albums that are no longer in the
+// source. They stay in the selection, so that one renamed by mistake never
+// disappears from the destination unnoticed.
+func printMissingAlbums(missing []string, dest string) {
+	if len(missing) == 0 {
+		return
+	}
+	fmt.Printf("Warning: %d chosen album(s) not found in the source, so not on the destination (renamed or deleted?). They stay chosen until removed from %s:\n", len(missing), profile.Path(dest))
+	for _, album := range missing {
+		fmt.Printf("  %s\n", album)
+	}
 }
 
 func printSummary(plan library.Plan) {

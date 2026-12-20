@@ -34,7 +34,7 @@ func TestBuild(t *testing.T) {
 	orphan := filepath.Join(dest, "Artist", "Album", "old track.mp3")
 	mustWriteFile(t, orphan, "stale")
 
-	plan, err := Build(src, dest, outputformat.MP3, false)
+	plan, err := Build(src, dest, outputformat.MP3, false, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestBuildDestNotYetCreated(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "does-not-exist-yet")
 	mustWriteFile(t, filepath.Join(src, "Artist", "Album", "01 Track.flac"), "flac")
 
-	plan, err := Build(src, dest, outputformat.MP3, false)
+	plan, err := Build(src, dest, outputformat.MP3, false, nil)
 	if err != nil {
 		t.Fatalf("Build with missing dest root: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestBuildRewritesStalePlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := Build(src, dest, outputformat.MP3, true)
+	plan, err := Build(src, dest, outputformat.MP3, true, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestBuildRewritesStalePlaylists(t *testing.T) {
 
 	// Once the destination matches, it's up to date again.
 	mustWriteFile(t, filepath.Join(dest, "Mix.m3u"), "Dont Cry.mp3\n")
-	plan, err = Build(src, dest, outputformat.MP3, true)
+	plan, err = Build(src, dest, outputformat.MP3, true, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -144,18 +144,18 @@ func TestBuildRewritesStalePlaylists(t *testing.T) {
 func TestBuildRefusesToWipeDestinationForEmptySource(t *testing.T) {
 	src, dest := t.TempDir(), t.TempDir()
 
-	if _, err := Build(src, dest, outputformat.MP3, false); err != nil {
+	if _, err := Build(src, dest, outputformat.MP3, false, nil); err != nil {
 		t.Errorf("Build with nothing to delete: %v", err)
 	}
 
 	mustWriteFile(t, filepath.Join(src, "cover.jpg"), "jpg")
 	mustWriteFile(t, filepath.Join(dest, "1.mp3"), "mp3")
-	if plan, err := Build(src, dest, outputformat.MP3, false); err == nil {
+	if plan, err := Build(src, dest, outputformat.MP3, false, nil); err == nil {
 		t.Errorf("Build succeeded, planning to delete %v", plan.ToDelete)
 	}
 
 	mustWriteFile(t, filepath.Join(src, "2.flac"), "track")
-	if plan, err := Build(src, dest, outputformat.MP3, false); err != nil || len(plan.ToDelete) != 1 {
+	if plan, err := Build(src, dest, outputformat.MP3, false, nil); err != nil || len(plan.ToDelete) != 1 {
 		t.Errorf("with a Track: ToDelete = %v, err = %v; want one deletion", plan.ToDelete, err)
 	}
 }
