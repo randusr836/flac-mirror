@@ -99,7 +99,7 @@ go build -o flacmirror ./cmd/flacmirror
 ## Usage
 
 ```sh
-./flacmirror [flags] <source-dir> <dest-dir>
+./flacmirror [flags] [<source-dir>] <dest-dir>
 ```
 
 **Example:**
@@ -110,6 +110,28 @@ go build -o flacmirror ./cmd/flacmirror
 On first run this transcodes (or copies) everything. On later runs, only new or
 changed files are processed, and anything removed from the source is
 deleted from the destination.
+
+### Saved settings
+
+Each destination remembers the settings it was synced with, in a small
+hidden file, `.flac-mirror.json`, at its root. After the first run you need
+only give the destination:
+
+```sh
+./flacmirror -output-format flac /Volumes/MusicHDD/FLAC /Volumes/PLAYER/Music
+./flacmirror /Volumes/PLAYER/Music    # same source, FLAC output again
+```
+
+The file saves the source folder, `-output-format`, `-bitrate` and
+`-safe-names`, so each card or player can have its own. It travels with the
+destination, so it works from any computer and wherever the card is mounted.
+Flags you give override the saved settings and are saved in their place, except
+with `-dry-run`, which never changes them. The file is plain JSON you can edit
+by hand. If it can't be read, flac-mirror stops without changing it. The
+mirror never deletes it.
+
+If the saved source folder doesn't exist, for example on another computer,
+give the source on the command line again and it will be saved.
 
 ### Flags
 
@@ -216,6 +238,7 @@ close, it prints a warning and carries on. `-dry-run` shows the same figures.
 cmd/flacmirror/       CLI entry point (flags, confirmation prompt, wiring)
 internal/ffmpegutil/  ffmpeg detection + install instructions
 internal/library/     scans the source tree and builds the sync plan
+internal/profile/     loads and saves each destination's saved settings
 internal/outputformat/ the supported output formats (extension, ffmpeg arguments)
 internal/transcode/   runs ffmpeg to transcode tracks
 internal/copyfile/    plain file copies + playlist rewriting

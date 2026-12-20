@@ -55,8 +55,36 @@ func Plain(ctx context.Context, src, dest string) error {
 	return nil
 }
 
-// Temporary files written by Plain are named partialPrefix + random digits +
-// partialSuffix.
+// WriteFile writes data to dest, creating its directory if needed. Like
+// Plain, it writes under a temporary name and renames that to dest only
+// once complete, so dest is never left half written.
+func WriteFile(dest string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return fmt.Errorf("creating directory for %s: %w", dest, err)
+	}
+	out, err := os.CreateTemp(filepath.Dir(dest), partialPrefix+"*"+partialSuffix)
+	if err != nil {
+		return fmt.Errorf("creating temporary file for %s: %w", dest, err)
+	}
+	partial := out.Name()
+	_ = out.Chmod(0o644) // CreateTemp makes it private; FAT may not support this
+
+	_, err = out.Write(data)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(partial, dest)
+	}
+	if err != nil {
+		os.Remove(partial)
+		return fmt.Errorf("writing %s: %w", dest, err)
+	}
+	return nil
+}
+
+// Temporary files written by Plain and WriteFile are named partialPrefix +
+// random digits + partialSuffix.
 const (
 	partialPrefix = ".flacmirror-"
 	partialSuffix = ".partial"

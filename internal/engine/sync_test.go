@@ -12,6 +12,7 @@ import (
 
 	"github.com/randusr836/flac-mirror/internal/library"
 	"github.com/randusr836/flac-mirror/internal/outputformat"
+	"github.com/randusr836/flac-mirror/internal/profile"
 )
 
 // These tests build a plan from a real Source library, run it, and check
@@ -328,4 +329,37 @@ func symlinkTo(t *testing.T, target string) string {
 		t.Skipf("can't create symlinks: %v", err)
 	}
 	return link
+}
+
+func TestSyncKeepsProfile(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "A", "1.flac"), "one")
+	if _, err := profile.Save(dest, profile.Profile{Source: src, OutputFormat: "flac"}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(profile.Path(dest))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan := runSync(t, src, dest, outputformat.FLAC, false)
+	if len(plan.ToDelete) != 0 {
+		t.Errorf("planned to delete %q, want nothing deleted", plan.ToDelete)
+	}
+	assertTree(t, dest, map[string]string{
+		"A/1.flac":       "one",
+		profile.FileName: string(saved),
+	})
+	assertNothingToDo(t, runSync(t, src, dest, outputformat.FLAC, false))
+}
+
+func TestEmptySourceWithOnlyProfileIsNotAnError(t *testing.T) {
+	// The Profile alone isn't a mirror the empty-source guard should protect.
+	src, dest := t.TempDir(), t.TempDir()
+	if _, err := profile.Save(dest, profile.Profile{Source: src}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.Build(src, dest, outputformat.FLAC, false); err != nil {
+		t.Errorf("Build: %v", err)
+	}
 }

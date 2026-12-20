@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/randusr836/flac-mirror/internal/outputformat"
+	"github.com/randusr836/flac-mirror/internal/profile"
 )
 
 // errUsage is returned by parseOptions when the command line is malformed
@@ -26,14 +27,20 @@ type options struct {
 	dryRun       bool
 	yes          bool
 	showVersion  bool // if set, nothing else is validated
+
+	// saved is the Destination's Profile as loaded, or the zero Profile if
+	// it has none. Settings not given as flags were taken from it.
+	saved profile.Profile
 }
 
 // needsFFmpeg reports whether running with these options requires ffmpeg.
 func (o options) needsFFmpeg() bool { return o.outputFormat.Transcodes() }
 
-// parseOptions parses and validates args (without the program name). Usage
-// text is written to output. The error is flag.ErrHelp if help was asked
-// for, or errUsage if the problem has already been written to output.
+// parseOptions parses and validates args (without the program name),
+// filling in settings not given as flags from the destination's Profile, if
+// it has one. The source may be left out if the Profile has it. Usage text
+// is written to output. The error is flag.ErrHelp if help was asked for, or
+// errUsage if the problem has already been written to output.
 func parseOptions(args []string, output io.Writer) (options, error) {
 	var opts options
 	var formatName string
@@ -49,10 +56,12 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 	fs.BoolVar(&opts.safeNames, "safe-names", false, "rewrite file/folder names on the destination to plain ASCII, for players (e.g. basic car stereos) that skip tracks with apostrophes, accents etc. in their names")
 	fs.BoolVar(&opts.showVersion, "version", false, "print the version and exit")
 	fs.Usage = func() {
-		fmt.Fprintf(output, "Usage: %s [flags] <source-dir> <dest-dir>\n\n", fs.Name())
+		fmt.Fprintf(output, "Usage: %s [flags] [<source-dir>] <dest-dir>\n\n", fs.Name())
 		fmt.Fprintln(output, "Mirrors a FLAC library at <source-dir> onto <dest-dir>, as MP3s by default")
 		fmt.Fprintln(output, "or as unchanged FLACs with -output-format flac, deleting anything on")
 		fmt.Fprintln(output, "<dest-dir> with no corresponding source file.")
+		fmt.Fprintln(output, "\nThe settings used are saved in "+profile.FileName+" on <dest-dir>, so later")
+		fmt.Fprintln(output, "runs need only <dest-dir>. Flags given override the saved settings.")
 		fmt.Fprintln(output, "\nFlags:")
 		fs.PrintDefaults()
 	}
@@ -67,20 +76,48 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 		return opts, nil
 	}
 
-	var err error
-	if opts.outputFormat, err = outputformat.Parse(formatName); err != nil {
-		return options{}, err
-	}
-	bitrateSet := false
-	fs.Visit(func(f *flag.Flag) { bitrateSet = bitrateSet || f.Name == "bitrate" })
-	if bitrateSet && !opts.outputFormat.Transcodes() {
-		return options{}, fmt.Errorf("-bitrate only applies when transcoding, but with -output-format %s tracks are copied unchanged", opts.outputFormat)
-	}
-
-	if fs.NArg() != 2 {
+	if fs.NArg() < 1 || fs.NArg() > 2 {
 		fs.Usage()
 		return options{}, errUsage
 	}
-	opts.source, opts.dest = fs.Arg(0), fs.Arg(1)
+	opts.dest = fs.Arg(fs.NArg() - 1)
+
+	var err error
+	if opts.saved, _, err = profile.Load(opts.dest); err != nil {
+		return options{}, err
+	}
+
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !set["output-format"] && opts.saved.OutputFormat != "" {
+		formatName = opts.saved.OutputFormat
+	}
+	if !set["bitrate"] && opts.saved.Bitrate != "" {
+		opts.bitrate = opts.saved.Bitrate
+	}
+	if !set["safe-names"] {
+		opts.safeNames = opts.saved.SafeNames
+	}
+
+	if opts.outputFormat, err = outputformat.Parse(formatName); err != nil {
+		return options{}, err
+	}
+	if set["bitrate"] && !opts.outputFormat.Transcodes() {
+		return options{}, fmt.Errorf("-bitrate only applies when transcoding, but with -output-format %s tracks are copied unchanged", opts.outputFormat)
+	}
+
+	if fs.NArg() == 2 {
+		opts.source = fs.Arg(0)
+		return opts, nil
+	}
+	if opts.saved.Source == "" {
+		fs.Usage()
+		fmt.Fprintf(output, "\n%s has no saved source, so give the source too: %s [flags] <source-dir> %s\n", opts.dest, fs.Name(), opts.dest)
+		return options{}, errUsage
+	}
+	opts.source = opts.saved.Source
+	if _, err := os.Stat(opts.source); err != nil {
+		return options{}, fmt.Errorf("the saved source %q can't be found: give the source on the command line, e.g. %s <source-dir> %s", opts.source, fs.Name(), opts.dest)
+	}
 	return opts, nil
 }

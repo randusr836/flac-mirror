@@ -86,7 +86,7 @@ func run() error {
 
 	if len(plan.ToTranscode)+len(plan.ToCopy)+len(plan.ToDelete) == 0 {
 		fmt.Println("Already up to date.")
-		return nil
+		return saveProfile(opts, os.Stdout)
 	}
 
 	spaceErr := checkSpace(plan, opts)
@@ -112,6 +112,10 @@ func run() error {
 			fmt.Println("Aborted.")
 			return nil
 		}
+	}
+
+	if err := saveProfile(opts, os.Stdout); err != nil {
+		return err
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
