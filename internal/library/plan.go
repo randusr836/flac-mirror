@@ -49,9 +49,7 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 	}
 
 	// Whether the Source library has Tracks, whatever is selected.
-	hasTracks := slices.ContainsFunc(items, func(item Item) bool {
-		return item.Kind == KindTranscode || item.Kind == KindTrackCopy
-	})
+	hasTracks := slices.ContainsFunc(items, isTrack)
 
 	var plan Plan
 	// Selected after the scan, so that names on the Destination, which can
@@ -104,6 +102,13 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 	// mounted, than a request to empty the destination.
 	if !hasTracks && len(plan.ToDelete) > 0 {
 		return Plan{}, fmt.Errorf("no FLAC tracks found in source %q, so every track on destination %q would be deleted: check that the source is the right folder and is mounted", sourceRoot, destRoot)
+	}
+
+	// Likewise when none of the chosen Albums is there: most likely the
+	// source isn't the library they were chosen from. Choosing nothing at
+	// all is a deliberate request to empty the Destination.
+	if sel != nil && len(sel.Albums) > 0 && !slices.ContainsFunc(items, isTrack) && len(plan.ToDelete) > 0 {
+		return Plan{}, fmt.Errorf("none of the chosen albums were found in source %q, so every track on destination %q would be deleted: check that the source is the right folder, or update the selection", sourceRoot, destRoot)
 	}
 
 	return plan, nil

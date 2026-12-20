@@ -158,6 +158,10 @@ your library later aren't put on the destination until you choose them.
 If a chosen album is renamed or deleted in the library, every run warns about
 it, and its old copy is removed from the destination. It stays in the list
 until you take it out, so check for a renamed album and add its new name.
+If none of the chosen albums can be found, flac-mirror refuses to run rather
+than empty the destination, since the source is probably the wrong folder.
+Cover art in a folder of its own, such as `Scans`, goes with the album above
+it.
 
 ### Flags
 

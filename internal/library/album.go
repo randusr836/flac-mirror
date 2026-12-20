@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -41,33 +42,69 @@ func albumKey(album string) string {
 // returns the chosen Albums that have no Tracks in the Source library, as
 // given in the Selection. Playlists aren't chosen here, so none are kept.
 func selectItems(sourceRoot string, items []Item, albums []string) (selected []Item, missing []string) {
+	keys := make([]string, len(items)) // each item's Album, as an albumKey
+	found := map[string]bool{}         // Albums with Tracks
+	byLower := map[string][]string{}   // found Albums by lower-cased key
+	for i, item := range items {
+		keys[i] = albumKey(AlbumOf(sourceRel(sourceRoot, item.SourcePath)))
+		if isTrack(item) && !found[keys[i]] {
+			found[keys[i]] = true
+			byLower[strings.ToLower(keys[i])] = append(byLower[strings.ToLower(keys[i])], keys[i])
+		}
+	}
+
 	chosen := make(map[string]bool, len(albums))
 	for _, album := range albums {
-		chosen[albumKey(album)] = true
-	}
-
-	found := map[string]bool{}
-	for _, item := range items {
-		if item.Kind == KindPlaylist {
-			continue
+		key := albumKey(album)
+		if !found[key] {
+			// Source filesystems are often case-insensitive, so a hand-edited
+			// Album in the wrong case still means that folder, unless several
+			// differ only by case.
+			if matches := byLower[strings.ToLower(key)]; len(matches) == 1 {
+				key = matches[0]
+			}
 		}
-		key := albumKey(AlbumOf(sourceRel(sourceRoot, item.SourcePath)))
-		if item.Kind == KindTranscode || item.Kind == KindTrackCopy {
-			found[key] = true
-		}
-		if chosen[key] {
-			selected = append(selected, item)
-		}
-	}
-
-	for _, album := range albums {
-		if !found[albumKey(album)] {
+		if found[key] {
+			chosen[key] = true
+		} else {
 			missing = append(missing, album)
 		}
 	}
+
+	for i, item := range items {
+		switch {
+		case isTrack(item):
+			if chosen[keys[i]] {
+				selected = append(selected, item)
+			}
+		case item.Kind == KindCoverArt:
+			// Cover art may be in a folder of its own, such as "Album/Scans",
+			// so it belongs to the nearest Album above it.
+			if album, ok := nearestAlbum(keys[i], found); ok && chosen[album] {
+				selected = append(selected, item)
+			}
+		}
+	}
+
 	slices.Sort(missing)
 	return selected, slices.Compact(missing)
 }
+
+// nearestAlbum returns key, or the closest folder above it, that is one of
+// albums.
+func nearestAlbum(key string, albums map[string]bool) (string, bool) {
+	for {
+		if albums[key] {
+			return key, true
+		}
+		if key == RootAlbum {
+			return "", false
+		}
+		key = path.Dir(key)
+	}
+}
+
+func isTrack(item Item) bool { return item.Kind == KindTranscode || item.Kind == KindTrackCopy }
 
 // sourceRel returns path relative to sourceRoot. Scan only gives paths
 // under sourceRoot, so it can't fail.

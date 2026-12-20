@@ -452,17 +452,17 @@ func TestSyncSelectionReplacesWholeMirror(t *testing.T) {
 
 func TestSyncMissingAlbum(t *testing.T) {
 	src, dest := selectionLibrary(t), t.TempDir()
-	runSyncSelected(t, src, dest, "A/Two")
+	runSyncSelected(t, src, dest, "A/One", "A/Two")
 
 	// Renamed in the Source library: the old name is missing and its copy goes.
 	if err := os.Rename(filepath.Join(src, "A", "Two"), filepath.Join(src, "A", "Too")); err != nil {
 		t.Fatal(err)
 	}
-	plan := runSyncSelected(t, src, dest, "A/Two", "Never/There")
+	plan := runSyncSelected(t, src, dest, "A/One", "A/Two", "Never/There")
 	if want := []string{"A/Two", "Never/There"}; !reflect.DeepEqual(plan.MissingAlbums, want) {
 		t.Errorf("MissingAlbums = %q, want %q", plan.MissingAlbums, want)
 	}
-	assertTree(t, dest, map[string]string{})
+	assertTree(t, dest, map[string]string{"A/One/1.flac": "a1", "A/One/cover.jpg": "a1 art"})
 }
 
 func TestSyncEmptySelection(t *testing.T) {
@@ -496,4 +496,53 @@ func TestSyncSelectionToleratesSlashes(t *testing.T) {
 	if len(plan.MissingAlbums) != 0 || len(plan.ToCopy) != 1 {
 		t.Errorf("MissingAlbums %q, ToCopy %d", plan.MissingAlbums, len(plan.ToCopy))
 	}
+}
+
+func TestSyncAllChosenAlbumsMissingIsRefused(t *testing.T) {
+	// Far more likely to be the wrong source than a wish to empty the card.
+	src, dest := selectionLibrary(t), t.TempDir()
+	runSyncSelected(t, src, dest, "A/One")
+	_, err := library.Build(src, dest, outputformat.FLAC, false, &profile.Selection{Albums: []string{"Elsewhere/One", "Elsewhere/Two"}})
+	if err == nil || !strings.Contains(err.Error(), "none of the chosen albums") {
+		t.Errorf("Build error = %v, want a refusal", err)
+	}
+}
+
+func TestSyncSelectionCaseFallback(t *testing.T) {
+	// A hand-edited Album in the wrong case still finds its folder...
+	src, dest := selectionLibrary(t), t.TempDir()
+	plan := runSyncSelected(t, src, dest, "a/one")
+	if len(plan.MissingAlbums) != 0 {
+		t.Errorf("MissingAlbums = %q, want none", plan.MissingAlbums)
+	}
+	assertTree(t, dest, map[string]string{"A/One/1.flac": "a1", "A/One/cover.jpg": "a1 art"})
+}
+
+func TestSyncSelectionExactCaseWins(t *testing.T) {
+	// ...but where folders differ only by case (as Linux allows), the exact
+	// one is meant.
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "X", "Album", "1.flac"), "upper")
+	if err := os.MkdirAll(filepath.Join(src, "X", "album"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(src, "X")); len(entries) != 2 {
+		t.Skip("case-insensitive filesystem")
+	}
+	mustWriteFile(t, filepath.Join(src, "X", "album", "1.flac"), "lower")
+	runSyncSelected(t, src, dest, "X/album")
+	assertTree(t, dest, map[string]string{"X/album/1.flac": "lower"})
+}
+
+func TestSyncCoverArtInSubfolder(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "PF", "The Wall", "CD1", "1.flac"), "t1")
+	mustWriteFile(t, filepath.Join(src, "PF", "The Wall", "Scans", "cover.jpg"), "scan")
+	mustWriteFile(t, filepath.Join(src, "PF", "Other", "1.flac"), "o1")
+	mustWriteFile(t, filepath.Join(src, "Art", "cover.jpg"), "belongs to no Album")
+	runSyncSelected(t, src, dest, "PF/The Wall")
+	assertTree(t, dest, map[string]string{
+		"PF/The Wall/CD1/1.flac":      "t1",
+		"PF/The Wall/Scans/cover.jpg": "scan",
+	})
 }
