@@ -111,10 +111,10 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 		return Plan{}, fmt.Errorf("no FLAC tracks found in source %q, so every track on destination %q would be deleted: check that the source is the right folder and is mounted", sourceRoot, destRoot)
 	}
 
-	// Likewise when nothing chosen is there: most likely the source isn't
+	// Likewise when no Track chosen is there: most likely the source isn't
 	// the library it was chosen from. Choosing nothing at all is a
 	// deliberate request to empty the Destination.
-	if sel != nil && len(sel.Albums)+len(sel.Playlists) > 0 && len(items) == 0 && len(plan.ToDelete) > 0 {
+	if sel != nil && len(sel.Albums)+len(sel.Playlists) > 0 && !slices.ContainsFunc(items, isTrack) && len(plan.ToDelete) > 0 {
 		return Plan{}, fmt.Errorf("nothing chosen was found in source %q, so every track on destination %q would be deleted: check that the source is the right folder, or update the selection", sourceRoot, destRoot)
 	}
 

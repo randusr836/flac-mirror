@@ -632,3 +632,42 @@ func TestSyncAllChosenPlaylistsMissingIsRefused(t *testing.T) {
 		t.Errorf("Build error = %v, want a refusal", err)
 	}
 }
+
+func TestSyncChosenPlaylistWithoutTracksIsRefused(t *testing.T) {
+	// A Playlist found without any of its Tracks is no sign the source is
+	// right: the card would still lose every Track.
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "A", "One", "1.flac"), "a1")
+	runSyncSelected(t, src, dest, "A/One")
+	mustWriteFile(t, filepath.Join(src, "Mixes", "Road.m3u"), "../Elsewhere/1.flac\n")
+	_, err := library.Build(src, dest, outputformat.FLAC, false, &profile.Selection{
+		Albums: []string{"Gone/Album"}, Playlists: []string{"Mixes/Road.m3u"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "nothing chosen") {
+		t.Errorf("Build error = %v, want a refusal", err)
+	}
+}
+
+func TestSyncBackslashInFileName(t *testing.T) {
+	// A backslash is an ordinary character in names on macOS and Linux.
+	if filepath.Separator == '\\' {
+		t.Skip("backslash is the separator on Windows")
+	}
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "Artist", `Live\Studio.flac`), "ls")
+	plan := runSyncSelected(t, src, dest, "Artist")
+	if len(plan.MissingAlbums) != 0 || len(plan.ToCopy) != 1 {
+		t.Errorf("MissingAlbums %q, ToCopy %d; want the Track in Album \"Artist\"", plan.MissingAlbums, len(plan.ToCopy))
+	}
+}
+
+func TestSyncWindows1252Playlist(t *testing.T) {
+	// Plain .m3u files written on Windows are often not UTF-8.
+	src, dest := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(src, "Bj\u00f6rk", "Post", "1.flac"), "post")
+	mustWriteFile(t, filepath.Join(src, "Mix.m3u"), "Bj\xf6rk\\Post\\1.flac\n") // ö as one CP1252 byte
+	runSyncSelection(t, src, dest, &profile.Selection{Playlists: []string{"Mix.m3u"}})
+	if _, err := os.Stat(filepath.Join(dest, "Bj\u00f6rk", "Post", "1.flac")); err != nil {
+		t.Errorf("the Track the Playlist lists wasn't copied: %v", err)
+	}
+}

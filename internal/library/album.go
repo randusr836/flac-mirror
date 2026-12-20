@@ -37,8 +37,17 @@ func AlbumOf(rel string) string {
 // compared in: slash-separated and cleaned of stray slashes, and
 // Unicode-normalised, because macOS may give names decomposed (o and a
 // combining diaeresis) where a hand-edited Profile has them composed.
+// Backslashes are only separators on Windows: elsewhere they're ordinary
+// characters in names.
 func pathKey(p string) string {
-	return norm.NFC.String(path.Clean(strings.ReplaceAll(p, "\\", "/")))
+	return norm.NFC.String(path.Clean(filepath.ToSlash(p)))
+}
+
+// entryKey is pathKey for a Playlist entry, which may use backslashes as
+// separators whatever system it is read on, as Playlists written on
+// Windows do.
+func entryKey(entry string) string {
+	return pathKey(strings.ReplaceAll(entry, "\\", "/"))
 }
 
 // keySet is a set of pathKeys that can also be looked up ignoring case.
@@ -131,7 +140,7 @@ func selectItems(sourceRoot string, items []Item, sel *profile.Selection) (selec
 		for _, entry := range entries {
 			// Entries are relative to the Playlist's folder. Ones that aren't
 			// Tracks in the Source library are left alone, as on any player.
-			if track, ok := tracks.find(path.Join(path.Dir(key), pathKey(entry))); ok {
+			if track, ok := tracks.find(path.Join(path.Dir(key), entryKey(entry))); ok {
 				keep[byRel[track]] = true
 			}
 		}

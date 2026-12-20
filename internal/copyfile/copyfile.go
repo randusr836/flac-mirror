@@ -11,6 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/randusr836/flac-mirror/internal/outputformat"
 	"github.com/randusr836/flac-mirror/internal/safename"
@@ -165,7 +168,9 @@ func RenderPlaylist(src string, format outputformat.Format, safeNames bool) ([]b
 
 // PlaylistEntries returns the relative file paths src (a .m3u/.m3u8 file)
 // lists, as written: relative to src's folder, with either kind of slash.
-// Comments, URLs and absolute paths are left out.
+// Comments, URLs and absolute paths are left out. Entries are returned as
+// UTF-8: those that aren't already are taken to be Windows-1252, as plain
+// .m3u files written on Windows often are.
 func PlaylistEntries(src string) ([]string, error) {
 	in, err := os.Open(src)
 	if err != nil {
@@ -180,9 +185,15 @@ func PlaylistEntries(src string) ([]string, error) {
 		if first {
 			entry = strings.TrimPrefix(entry, "\ufeff") // byte order mark
 		}
-		if entry != "" && !strings.HasPrefix(entry, "#") && isRelativeEntry(entry) {
-			entries = append(entries, entry)
+		if entry == "" || strings.HasPrefix(entry, "#") || !isRelativeEntry(entry) {
+			continue
 		}
+		if !utf8.ValidString(entry) {
+			if decoded, err := charmap.Windows1252.NewDecoder().String(entry); err == nil {
+				entry = decoded
+			}
+		}
+		entries = append(entries, entry)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", src, err)
