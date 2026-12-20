@@ -166,3 +166,14 @@ func TestLoadAcceptsMissingVersion(t *testing.T) {
 		t.Errorf("Load = %+v, %v, %v", p, found, err)
 	}
 }
+
+func TestLoadRejectsRelativeSource(t *testing.T) {
+	// It would depend on the folder flacmirror is run from.
+	dest := t.TempDir()
+	if err := os.WriteFile(Path(dest), []byte(`{"source": "Music"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(dest); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Errorf("Load error = %v, want one saying the source must be absolute", err)
+	}
+}

@@ -76,6 +76,15 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 		return opts, nil
 	}
 
+	// Parsing stops at the first directory, so a flag after it would be
+	// taken as a directory: "dest -dry-run" would sync dest into "-dry-run".
+	for _, arg := range fs.Args() {
+		if strings.HasPrefix(arg, "-") {
+			fs.Usage()
+			fmt.Fprintf(output, "\n%q looks like a flag: flags go before the directories\n", arg)
+			return options{}, errUsage
+		}
+	}
 	if fs.NArg() < 1 || fs.NArg() > 2 {
 		fs.Usage()
 		return options{}, errUsage

@@ -69,6 +69,10 @@ func Load(dest string) (p Profile, found bool, err error) {
 	if p.Version > CurrentVersion {
 		return Profile{}, false, fmt.Errorf("settings file %s was written by a newer version of flacmirror: please upgrade", path)
 	}
+	if p.Source != "" && !filepath.IsAbs(p.Source) {
+		// It would depend on the folder flacmirror is run from.
+		return Profile{}, false, fmt.Errorf("settings file %s has source %q, which must be an absolute path", path, p.Source)
+	}
 	if p.Version == 0 { // left out of a hand-written Profile
 		p.Version = CurrentVersion
 	}

@@ -217,3 +217,17 @@ func TestDryRunNeverSavesProfile(t *testing.T) {
 		t.Errorf("-dry-run changed the saved Output format to %q", p.OutputFormat)
 	}
 }
+
+func TestFlagAfterDirectoriesIsUsageError(t *testing.T) {
+	// The flag package stops at the first directory, so a flag after it
+	// would otherwise be taken as the destination.
+	for _, args := range [][]string{{"dest", "-dry-run"}, {"src", "dest", "-y"}, {"dest", "-"}} {
+		var out strings.Builder
+		if _, err := parseOptions(args, &out); !errors.Is(err, errUsage) {
+			t.Errorf("parseOptions(%q) error = %v, want errUsage", args, err)
+		}
+		if !strings.Contains(out.String(), "flags go before") {
+			t.Errorf("parseOptions(%q) didn't explain the problem:\n%s", args, out.String())
+		}
+	}
+}

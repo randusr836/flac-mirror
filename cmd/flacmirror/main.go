@@ -21,6 +21,7 @@ import (
 	"github.com/randusr836/flac-mirror/internal/engine"
 	"github.com/randusr836/flac-mirror/internal/ffmpegutil"
 	"github.com/randusr836/flac-mirror/internal/library"
+	"github.com/randusr836/flac-mirror/internal/profile"
 	"github.com/randusr836/flac-mirror/internal/tui"
 )
 
@@ -61,6 +62,12 @@ func run() error {
 		return nil
 	}
 
+	if opts.saved.Selection != nil {
+		// Until Selections are applied, syncing would fill the destination
+		// with the whole library instead.
+		return fmt.Errorf("the selection in %s isn't supported by this version of flacmirror yet: remove it to sync the whole library", profile.Path(opts.dest))
+	}
+
 	if opts.needsFFmpeg() {
 		if err := ffmpegutil.Check(); err != nil {
 			fmt.Fprintln(os.Stderr, ffmpegutil.InstallInstructions())
@@ -86,7 +93,12 @@ func run() error {
 
 	if len(plan.ToTranscode)+len(plan.ToCopy)+len(plan.ToDelete) == 0 {
 		fmt.Println("Already up to date.")
-		return saveProfile(opts, os.Stdout)
+		// The destination may be read-only (e.g. a locked SD card), which
+		// shouldn't fail a run that has nothing to write.
+		if err := saveProfile(opts, os.Stdout); err != nil {
+			fmt.Printf("Warning: %v\n", err)
+		}
+		return nil
 	}
 
 	spaceErr := checkSpace(plan, opts)
@@ -114,10 +126,6 @@ func run() error {
 		}
 	}
 
-	if err := saveProfile(opts, os.Stdout); err != nil {
-		return err
-	}
-
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
@@ -140,6 +148,15 @@ func run() error {
 		errCount = runPlain(events)
 		if ctx.Err() != nil {
 			return errors.New("interrupted before the sync finished")
+		}
+	}
+
+	// Saved only once the sync has run its course, so settings tried and
+	// then interrupted (say, a wrong source) don't become the saved ones.
+	// Failures of single files don't make the settings wrong.
+	if ctx.Err() == nil {
+		if err := saveProfile(opts, os.Stdout); err != nil {
+			return err
 		}
 	}
 
