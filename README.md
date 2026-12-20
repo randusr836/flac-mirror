@@ -133,6 +133,32 @@ mirror never deletes it.
 If the saved source folder doesn't exist, for example on another computer,
 give the source on the command line again and it will be saved.
 
+### Choosing albums
+
+By default a destination mirrors the whole library. To put only some albums
+on it, list them under `selection` in its `.flac-mirror.json`, as paths
+relative to the source folder:
+
+```json
+  "selection": {
+    "albums": [
+      "Pink Floyd/The Wall",
+      "Radiohead/OK Computer"
+    ],
+    "playlists": []
+  }
+```
+
+The destination then mirrors just those albums, with their cover art, and
+anything else on it is deleted. An album is any folder holding tracks, with
+disc folders such as `CD1` or `Disc 2` counting as part of the album above
+them. Use `"."` for tracks directly in the source folder. Albums you add to
+your library later aren't put on the destination until you choose them.
+
+If a chosen album is renamed or deleted in the library, every run warns about
+it, and its old copy is removed from the destination. It stays in the list
+until you take it out, so check for a renamed album and add its new name.
+
 ### Flags
 
 | Flag        | Default        | Description                                        |

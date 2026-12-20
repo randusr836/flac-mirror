@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/randusr836/flac-mirror/internal/copyfile"
@@ -21,6 +22,10 @@ type Plan struct {
 	UpToDate    []Item
 	ToDelete    []string // absolute paths under destRoot with no matching source item
 
+	// MissingAlbums are the Albums of the Selection that have no Tracks in
+	// the Source library, because they were renamed or deleted.
+	MissingAlbums []string
+
 	// Leftovers are temporary files left on the destination by copies that
 	// were interrupted. They're this tool's own, so unlike ToDelete they
 	// are removed without being reported or needing confirmation.
@@ -29,10 +34,11 @@ type Plan struct {
 
 // Build scans sourceRoot, compares it against the current state of
 // destRoot, and returns the resulting Plan. format and safeNames are passed
-// through to Scan. It is an error for sourceRoot to be destRoot or inside
+// through to Scan. If sel is not nil, destRoot mirrors only the Albums it
+// chooses, rather than the whole of sourceRoot. It is an error for sourceRoot to be destRoot or inside
 // it, since the source files would be deleted, or for a source without any
 // tracks to result in deletions.
-func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool) (Plan, error) {
+func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bool, sel *profile.Selection) (Plan, error) {
 	if err := checkOverlap(sourceRoot, destRoot); err != nil {
 		return Plan{}, err
 	}
@@ -42,17 +48,25 @@ func Build(sourceRoot, destRoot string, format outputformat.Format, safeNames bo
 		return Plan{}, err
 	}
 
+	// Whether the Source library has Tracks, whatever is selected.
+	hasTracks := slices.ContainsFunc(items, func(item Item) bool {
+		return item.Kind == KindTranscode || item.Kind == KindTrackCopy
+	})
+
 	var plan Plan
+	// Selected after the scan, so that names on the Destination, which can
+	// depend on other files' (see uniquePath), don't change with the
+	// Selection.
+	if sel != nil {
+		items, plan.MissingAlbums = selectItems(sourceRoot, items, sel.Albums)
+	}
+
 	expected := make(map[string]bool, len(items)+1)
 	// The Destination's own settings are never an orphan.
 	expected[profile.Path(destRoot)] = true
-	hasTracks := false
 
 	for _, item := range items {
 		expected[item.DestPath] = true
-		if item.Kind == KindTranscode || item.Kind == KindTrackCopy {
-			hasTracks = true
-		}
 
 		var stale bool
 		if item.Kind == KindPlaylist {
