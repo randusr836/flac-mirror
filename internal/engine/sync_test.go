@@ -531,7 +531,10 @@ func TestSyncSelectionExactCaseWins(t *testing.T) {
 	}
 	mustWriteFile(t, filepath.Join(src, "X", "album", "1.flac"), "lower")
 	runSyncSelected(t, src, dest, "X/album")
-	assertTree(t, dest, map[string]string{"X/album/1.flac": "lower"})
+	// Only the exact Album's Track. It's named "1 (2)" because the two
+	// Tracks' paths differ only by case, which would collide on a
+	// case-insensitive card, and names don't depend on the Selection.
+	assertTree(t, dest, map[string]string{"X/album/1 (2).flac": "lower"})
 }
 
 func TestSyncCoverArtInSubfolder(t *testing.T) {
